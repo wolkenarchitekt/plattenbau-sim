@@ -1,0 +1,177 @@
+import * as THREE from 'three';
+import { VRButton } from 'three/addons/webxr/VRButton.js';
+import { createTextures } from './textures.js';
+import { createMaterials } from './materials.js';
+import { createEnvUniforms, Atmosphere, PRESETS } from './sky.js';
+import { buildWorld } from './world.js';
+import { Player } from './player.js';
+import { Ambience } from './audio.js';
+import { yieldFrame } from './util.js';
+
+const params = new URLSearchParams(location.search);
+
+async function setupEmulator() {
+  // Dev-only: emulate a Quest 2 in a desktop browser (Meta's IWER).
+  const { XRDevice, metaQuest2 } = await import('iwer');
+  const device = new XRDevice(metaQuest2);
+  device.installRuntime({ forceInstall: true });
+  if (params.get('emulate') !== 'headless') {
+    const { DevUI } = await import('@iwer/devui');
+    new DevUI(device);
+  }
+  window.__xrDevice = device;
+}
+
+async function boot() {
+  if (import.meta.env.DEV && params.has('emulate')) await setupEmulator();
+  const status = document.getElementById('status');
+  const setStatus = (t) => { if (status) status.textContent = t; };
+  const toast = document.getElementById('toast');
+  let toastTimer = 0;
+  const showToast = (a, b) => {
+    toast.innerHTML = `<b>${a}</b><span>${b}</span>`;
+    toast.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toast.classList.remove('show'), 3200);
+  };
+
+  const isQuest = /OculusBrowser|Quest|Pico/i.test(navigator.userAgent);
+  const low = params.get('quality') === 'low' || (isQuest && params.get('quality') !== 'high');
+  const quality = { low, shadowSize: low ? 2048 : 4096, shadowExtent: low ? 70 : 95, tufts: low ? 2600 : 5200, aniso: low ? 4 : 8 };
+
+  // ---------------------------------------------------------------- renderer
+  const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, low ? 1.25 : 2));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.xr.enabled = true;
+  renderer.xr.setReferenceSpaceType('local-floor');
+  renderer.xr.setFoveation(1);
+  document.body.appendChild(renderer.domElement);
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.1, 3500);
+  const rig = new THREE.Group();
+  rig.add(camera);
+  scene.add(rig);
+
+  // ---------------------------------------------------------------- world
+  const T = await createTextures((s) => setStatus(s + ' …'), { aniso: quality.aniso });
+  const M = createMaterials(T);
+  const env = createEnvUniforms();
+  const atmosphere = new Atmosphere({ renderer, scene, env, M, quality });
+  setStatus('Plattenbauten montieren …');
+  await yieldFrame();
+  const world = buildWorld({ scene, T, M, env, quality, onProgress: (s) => setStatus(s + ' …') });
+  const audio = new Ambience();
+
+  const cycle = () => atmosphere.next();
+  const toggleAudio = () => {
+    audio.init();
+    const muted = audio.toggle();
+    showToast(muted ? 'Ton aus' : 'Ton an', 'M / B-Taste');
+  };
+  const player = new Player({ renderer, camera, rig, scene, world, dom: renderer.domElement, onCycle: cycle, onToggleAudio: toggleAudio });
+  atmosphere.listeners.push((p) => showToast(p.name, p.sub));
+
+  const pos = (params.get('pos') ?? '6,17').split(',').map(Number);
+  player.spawn(pos[0], pos[1], Number(params.get('yaw') ?? 12), Number(params.get('pitch') ?? 4));
+  atmosphere.setPreset(Number(params.get('tod') ?? 0), true);
+  window.__setView = (x, z, yaw, pitch) => player.spawn(x, z, yaw, pitch);
+  window.__tod = (i) => atmosphere.setPreset(i, true);
+  window.__renderer = renderer;
+  window.__scene = scene;
+  window.__world = world;
+
+  // ---------------------------------------------------------------- XR + UI
+  const vrButton = VRButton.createButton(renderer);
+  document.body.appendChild(vrButton);
+  let enginesAttached = false;
+  const startAudio = () => {
+    audio.init();
+    if (!enginesAttached && audio.ctx) {
+      audio.attachEngines(world.traffic.cars);
+      audio.setTram(world.tram);
+      world.tram.onBell = (p) => audio.tramBell(p);
+      enginesAttached = true;
+    }
+  };
+  renderer.xr.addEventListener('sessionstart', () => {
+    player.enterXR();
+    document.body.classList.add('in-xr');
+    startAudio();
+  });
+  renderer.xr.addEventListener('sessionend', () => {
+    document.body.classList.remove('in-xr');
+    player.exitXR();
+    resize();
+  });
+  const overlay = document.getElementById('overlay');
+  overlay.addEventListener('click', () => {
+    startAudio();
+    if (matchMedia('(pointer: coarse)').matches) document.body.classList.add('touch-play');
+    else renderer.domElement.requestPointerLock();
+  });
+  renderer.domElement.addEventListener('click', () => {
+    if (!player.locked && !renderer.xr.isPresenting && !matchMedia('(pointer: coarse)').matches && document.body.classList.contains('ready')) renderer.domElement.requestPointerLock();
+  });
+  document.getElementById('todbtn').addEventListener('click', (e) => { e.stopPropagation(); cycle(); });
+
+  function resize() {
+    if (renderer.xr.isPresenting) return;
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  }
+  window.addEventListener('resize', resize);
+
+  // ---------------------------------------------------------------- loop
+  setStatus('Shader kompilieren …');
+  await yieldFrame();
+  renderer.compile(scene, camera);
+  const timer = new THREE.Timer();
+  timer.connect(document);
+  const fpsEl = document.getElementById('fps');
+  const showFps = params.has('fps');
+  let frames = 0, fpsT = 0, t = 0;
+  const _v = new THREE.Vector3(), _db = new THREE.Vector2();
+  let readyFrames = 0;
+  renderer.setAnimationLoop((time) => {
+    timer.update(time);
+    const dt = Math.min(timer.getDelta(), 0.05);
+    t += dt;
+    env.uTime.value = t;
+    player.update(dt);
+    const feet = player.feet(_v);
+    world.update(dt, t, feet);
+    const viewCam = renderer.xr.isPresenting ? renderer.xr.getCamera() : camera;
+    viewCam.getWorldPosition(_v);
+    atmosphere.update(dt, _v);
+    const s = atmosphere.state;
+    renderer.getDrawingBufferSize(_db);
+    world.setLights(s.lamps, s.night, s.fog, _db.y / 2);
+    if (player.moved > 0.72) { player.moved = 0; if (player.speed > 0.4) audio.step(); }
+    audio.update(dt, viewCam, { day: 1 - s.night, carpetPos: new THREE.Vector3(33, 1.4, -23) });
+    renderer.render(scene, camera);
+    frames++;
+    fpsT += dt;
+    if (fpsT > 0.5) {
+      if (showFps) fpsEl.textContent = `${Math.round(frames / fpsT)} fps · ${renderer.info.render.calls} calls · ${(renderer.info.render.triangles / 1000).toFixed(0)}k tris`;
+      frames = 0;
+      fpsT = 0;
+    }
+    if (readyFrames < 3 && ++readyFrames === 3) {
+      status.remove();
+      document.body.classList.add('ready');
+      window.__ready = true;
+    }
+  });
+}
+
+boot().catch((e) => {
+  console.error(e);
+  const s = document.getElementById('status');
+  if (s) s.textContent = 'Fehler: ' + e.message;
+});
