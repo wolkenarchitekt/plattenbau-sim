@@ -76,8 +76,9 @@ async function boot() {
   const player = new Player({ renderer, camera, rig, scene, world, dom: renderer.domElement, onCycle: cycle, onToggleAudio: toggleAudio });
   atmosphere.listeners.push((p) => showToast(p.name, p.sub));
 
-  const pos = (params.get('pos') ?? '6,17').split(',').map(Number);
-  player.spawn(pos[0], pos[1], Number(params.get('yaw') ?? 12), Number(params.get('pitch') ?? 4));
+  const sp = world.spawn;
+  const pos = params.has('pos') ? params.get('pos').split(',').map(Number) : [sp.x, sp.z];
+  player.spawn(pos[0], pos[1], Number(params.get('yaw') ?? sp.yaw), Number(params.get('pitch') ?? 6));
   atmosphere.setPreset(Number(params.get('tod') ?? 0), true);
   window.__setView = (x, z, yaw, pitch) => player.spawn(x, z, yaw, pitch);
   window.__tod = (i) => atmosphere.setPreset(i, true);
@@ -93,8 +94,10 @@ async function boot() {
     audio.init();
     if (!enginesAttached && audio.ctx) {
       audio.attachEngines(world.traffic.cars);
-      audio.setTram(world.tram);
-      world.tram.onBell = (p) => audio.tramBell(p);
+      if (world.tram) {
+        audio.setTram(world.tram);
+        world.tram.onBell = (p) => audio.tramBell(p);
+      }
       enginesAttached = true;
     }
   };
@@ -153,7 +156,7 @@ async function boot() {
     renderer.getDrawingBufferSize(_db);
     world.setLights(s.lamps, s.night, s.fog, _db.y / 2);
     if (player.moved > 0.72) { player.moved = 0; if (player.speed > 0.4) audio.step(); }
-    audio.update(dt, viewCam, { day: 1 - s.night, carpetPos: new THREE.Vector3(33, 1.4, -23) });
+    audio.update(dt, viewCam, { day: 1 - s.night, carpetPos: world.carpetPos });
     renderer.render(scene, camera);
     frames++;
     fpsT += dt;

@@ -1,23 +1,28 @@
 import * as THREE from 'three';
 import { Rng, smoothstep } from './util.js';
 import { WINDOW_TYPES } from './windows.js';
+import { pointInPolygon, minRect, polygonArea } from './geo.js';
 
 // Generator for WBS 70 slab blocks ("Plattenbau"), the standard East German large-panel
 // system of the 1970s and 80s: a 2.80 m storey grid, panels in 3.60/2.40 m bays, a raised
 // ground floor over an exposed cellar plinth, stairwell strips with half-landing windows on
 // the entrance side and stacked recessed loggias on the garden side.
+//
+// The generator wraps a real footprint polygon edge by edge, so L-shapes, bends and the long
+// curved blocks of Marzahn come out right. Edge roles:
+//   front  – has entrances: stairwell bays at the entrance positions, windows in between
+//   plain  – faces the same way as a front but has no door
+//   back   – garden side with pairs of loggias
+//   gable  – short end of a slab, blank panels with tile patterns
+//   filler – very short kinks, plain panels
 
 export const FH = 2.8; // storey height
 export const PLINTH = 1.2; // cellar plinth = ground floor level above grade
-export const SECTION = 14.4; // one stairwell ("Aufgang")
 const LD = 1.25; // loggia depth
 const UP = new THREE.Vector3(0, 1, 0);
 const DOWN = new THREE.Vector3(0, -1, 0);
 
-const FRONT_BAYS = [['W', 3.6], ['N', 2.4], ['S', 2.4], ['N', 2.4], ['W', 3.6]];
-const BACK_BAYS = [['L', 3.6], ['W', 3.6], ['W', 3.6], ['L', 3.6]];
-
-class Side {
+export class Side {
   constructor(O, U, N) {
     this.O = O; this.U = U; this.N = N;
     this.nU = U.clone().negate();
@@ -32,45 +37,24 @@ class Side {
     m.setPosition(this.p(u, v, d));
     return m;
   }
+  /** Side for the polygon edge a->b with outward normal n (2D). */
+  static fromEdge(a, b, n) {
+    const N = new THREE.Vector3(n[0], 0, n[1]);
+    const U = new THREE.Vector3(n[1], 0, -n[0]); // (-N) x up
+    const dx = b[0] - a[0], dz = b[1] - a[1];
+    const O = dx * U.x + dz * U.z >= 0 ? new THREE.Vector3(a[0], 0, a[1]) : new THREE.Vector3(b[0], 0, b[1]);
+    return new Side(O, U, N);
+  }
 }
 
 const mul = (c, k) => [c[0] * k, c[1] * k, c[2] * k];
 const ao = (v) => 0.78 + 0.22 * smoothstep(-0.2, 3.0, v);
 
-export function buildPlattenbau(ctx, spec) {
-  const { batch, M, windows, details } = ctx;
-  const rng = new Rng(spec.seed);
-  const pal = spec.palette;
-  const sections = spec.sections;
-  const floors = spec.floors;
-  const D = spec.depth ?? 12;
-  const L = sections * SECTION;
-  const top = PLINTH + floors * FH;
-  const raw = !!spec.raw;
-  const built = spec.builtFloors ?? floors;
-  const rot = spec.rot ?? 0;
-  const cr = Math.cos(rot), sr = Math.sin(rot);
-  const W = (x, z) => new THREE.Vector3(spec.x + x * cr + z * sr, 0, spec.z - x * sr + z * cr);
-  const dir = (x, z) => new THREE.Vector3(x * cr + z * sr, 0, -x * sr + z * cr);
-  const sides = {
-    front: new Side(W(-L / 2, D / 2), dir(1, 0), dir(0, 1)),
-    back: new Side(W(L / 2, -D / 2), dir(-1, 0), dir(0, -1)),
-    left: new Side(W(-L / 2, -D / 2), dir(0, 1), dir(-1, 0)),
-    right: new Side(W(L / 2, D / 2), dir(0, -1), dir(1, 0)),
-  };
+/** Facade primitives shared by all generators that work on Side frames. */
+export function facadeKit(ctx, rng, pal, flat = false) {
+  const { batch, M, windows } = ctx;
   const uvOff = [rng.next() * 10, rng.next() * 10];
-  const frameBase = new THREE.Color(pal.frame ?? 0xf2efe6);
-  const frameCol = () => {
-    const c = frameBase.clone();
-    if (rng.chance(0.06)) c.lerp(new THREE.Color(0xd8d2c0), 0.7);
-    if (rng.chance(0.03)) c.set(0x6b4a2e);
-    return c;
-  };
-  const tileFor = (v) => rng.weighted(v < 5 ? [[3, 0], [2, 1], [2, 2], [4, 3]] : [[4, 0], [3, 1], [2, 2], [1.5, 3]]);
-  const panelTint = () => mul(pal.panel, 0.97 + rng.next() * 0.06);
   const seed = () => rng.next() * 97;
-
-  // ------------------------------------------------------------------ primitives
 
   function atlasUV(tile, pu, pv) {
     const col = tile % 2, row = tile >> 1;
@@ -79,6 +63,7 @@ export function buildPlattenbau(ctx, spec) {
 
   /** One facade panel at depth d with rectangular holes. Holes get concrete reveals. */
   function panel(side, mat, x0, y0, w, h, holes = [], o = {}) {
+    if (flat) holes = [];
     const d0 = o.d ?? 0;
     const tint = o.tint ?? pal.panel;
     const sc = mat.userData.uvScale ?? 1;
@@ -135,7 +120,7 @@ export function buildPlattenbau(ctx, spec) {
     const t = o.tint ?? [1, 1, 1];
     const skip = o.skip ?? '';
     const p = (u, v, d) => side.p(u, v, d);
-    const q = (a, b, c, d, n, uv, k = 1) => batch.quad(mat, a, b, c, d, n, uv, mul(t, k));
+    const q = (a, b, c, d, n, uv, k = 1) => batch.quad(mat, a, b, c, d, n, uv, mul(t, k), o.cast === false ? { cast: false } : undefined);
     if (!skip.includes('o')) q(p(u0, v0, d0), p(u1, v0, d0), p(u1, v1, d0), p(u0, v1, d0), side.N, [u0 * sc, v0 * sc, u1 * sc, v0 * sc, u1 * sc, v1 * sc, u0 * sc, v1 * sc]);
     if (!skip.includes('i')) q(p(u0, v0, d1), p(u1, v0, d1), p(u1, v1, d1), p(u0, v1, d1), side.nN, [u0 * sc, v0 * sc, u1 * sc, v0 * sc, u1 * sc, v1 * sc, u0 * sc, v1 * sc]);
     if (!skip.includes('t')) q(p(u0, v1, d0), p(u1, v1, d0), p(u1, v1, d1), p(u0, v1, d1), UP, [u0 * sc, d0 * sc, u1 * sc, d0 * sc, u1 * sc, d1 * sc, u0 * sc, d1 * sc]);
@@ -144,91 +129,187 @@ export function buildPlattenbau(ctx, spec) {
     if (!skip.includes('r')) q(p(u1, v0, d0), p(u1, v0, d1), p(u1, v1, d1), p(u1, v1, d0), side.U, [d0 * sc, v0 * sc, d1 * sc, v0 * sc, d1 * sc, v1 * sc, d0 * sc, v1 * sc], 0.92);
   }
 
-  function addWindow(side, type, hl, opts = {}) {
-    if (raw) return;
+  /** Window glass (+ frame, sill, streak) in a hole; flat facades get a painted window in front. */
+  function addWindow(side, type, hl, frame, opts = {}) {
     const t = WINDOW_TYPES[type];
-    windows.add(type, side.matrix(hl.x + t.w / 2, hl.y + t.h / 2, (opts.d ?? 0) + hl.depth), seed(), opts.frame ?? frameCol(), {
+    const d = (opts.d ?? 0) + (flat ? -0.012 : hl.depth);
+    windows.add(type, side.matrix(hl.x + t.w / 2, hl.y + t.h / 2, d), seed(), frame, {
       reveal: hl.depth,
-      streak: opts.streak ?? true,
+      flat,
+      streak: !flat && (opts.streak ?? true),
       streakLen: 0.6 + rng.next() * 1.6,
-      sill: opts.sill ?? true,
+      sill: !flat && (opts.sill ?? true),
     });
   }
 
-  function winHole(type, u, bw, v0, depth = 0.12) {
-    const t = WINDOW_TYPES[type];
-    return { x: u + (bw - t.w) / 2, y: v0 + t.sill, w: t.w, h: t.h, depth };
-  }
+  return { panel, reveal, sideBox, addWindow, atlasUV, seed };
+}
 
-  const floorBuilt = (f) => f < built || (f === built && raw);
-  const partial = (f) => raw && f === built && rng.chance(0.45);
+/** Polygon edges with outward normals. */
+function edgesOf(poly) {
+  const n = poly.length;
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const a = poly[i], b = poly[(i + 1) % n];
+    const dx = b[0] - a[0], dz = b[1] - a[1];
+    const len = Math.hypot(dx, dz);
+    if (len < 1e-3) continue;
+    const dir = [dx / len, dz / len];
+    let nrm = [dir[1], -dir[0]];
+    const mx = (a[0] + b[0]) / 2, mz = (a[1] + b[1]) / 2;
+    if (pointInPolygon(mx + nrm[0] * 0.3, mz + nrm[1] * 0.3, poly)) nrm = [-nrm[0], -nrm[1]];
+    out.push({ a, b, len, dir, nrm, mid: [mx, mz], ents: [] });
+  }
+  return out;
+}
+
+/**
+ * spec: { poly, levels, entrances: [{x, z, nr}], palette, seed, flat, use: 'residential'|'school'|'generic',
+ *         roadDist(x, z) -> metres to the nearest road }
+ */
+export function buildSlab(ctx, spec) {
+  const { batch, M, details, windows } = ctx;
+  const rng = new Rng(spec.seed);
+  const pal = spec.palette;
+  const floors = Math.max(1, Math.round(spec.levels));
+  const top = PLINTH + floors * FH;
+  const flat = !!spec.flat;
+  const use = spec.use ?? 'residential';
+  const residential = use === 'residential';
+  const tower = floors >= 15;
+  const kit = facadeKit(ctx, rng, pal, flat);
+  const { panel, sideBox, addWindow } = kit;
+  batch.noCast = flat;
+  const poly = spec.poly;
+  const edges = edgesOf(poly);
+  const rect = minRect(poly);
+  const depth = Math.min(rect.wid, rect.len);
+
+  const frameBase = new THREE.Color(pal.frame ?? 0xf2efe6);
+  const frameCol = () => {
+    const c = frameBase.clone();
+    if (rng.chance(0.06)) c.lerp(new THREE.Color(0xd8d2c0), 0.7);
+    if (rng.chance(0.03)) c.set(0x6b4a2e);
+    return c;
+  };
+  const tileFor = (v) => rng.weighted(v < 5 ? [[3, 0], [2, 1], [2, 2], [4, 3]] : [[4, 0], [3, 1], [2, 2], [1.5, 3]]);
+  const panelTint = () => mul(pal.panel, 0.97 + rng.next() * 0.06);
+
+  // ------------------------------------------------------------------ edge roles
+  for (const e of spec.entrances ?? []) {
+    let best = null, bd = 2.5;
+    for (const ed of edges) {
+      const t = Math.max(0, Math.min(ed.len, (e.x - ed.a[0]) * ed.dir[0] + (e.z - ed.a[1]) * ed.dir[1]));
+      const px = ed.a[0] + ed.dir[0] * t, pz = ed.a[1] + ed.dir[1] * t;
+      const d = Math.hypot(px - e.x, pz - e.z);
+      if (d < bd) { bd = d; best = { ed, t }; }
+    }
+    if (best) best.ed.ents.push({ t: best.t, nr: e.nr });
+  }
+  const n = edges.length;
+  edges.forEach((ed, i) => {
+    const prev = edges[(i - 1 + n) % n], next = edges[(i + 1) % n];
+    const perp = Math.abs(ed.dir[0] * prev.dir[0] + ed.dir[1] * prev.dir[1]) < 0.5 && Math.abs(ed.dir[0] * next.dir[0] + ed.dir[1] * next.dir[1]) < 0.5;
+    // an end cap: both neighbours turn away from it in the same direction (a U), and are long
+    const uTurn = prev.dir[0] * next.dir[0] + prev.dir[1] * next.dir[1] < -0.7 && Math.min(prev.len, next.len) > Math.min(8, ed.len * 0.6);
+    if (ed.ents.length) ed.role = 'front';
+    else if (ed.len < 2.6) ed.role = 'filler';
+    else if (perp && uTurn && ed.len <= 18.5) ed.role = 'gable';
+    else ed.role = 'long';
+  });
+  const fronts = edges.filter((e) => e.role === 'front');
+  const longs = edges.filter((e) => e.role === 'long');
+  if (!fronts.length && longs.length) {
+    // no mapped doors: the long sides that face a road get generated stairwells
+    for (const ed of longs) {
+      const opp = longs.filter((o) => o !== ed && o.nrm[0] * ed.nrm[0] + o.nrm[1] * ed.nrm[1] < -0.5);
+      const dHere = spec.roadDist(ed.mid[0] + ed.nrm[0] * 12, ed.mid[1] + ed.nrm[1] * 12);
+      const dOpp = opp.length ? Math.min(...opp.map((o) => spec.roadDist(o.mid[0] + o.nrm[0] * 12, o.mid[1] + o.nrm[1] * 12))) : Infinity;
+      ed.genFront = dHere <= dOpp;
+    }
+    for (const ed of longs) if (ed.genFront && ed.len > 8) {
+      const k = Math.max(1, Math.round(ed.len / 16));
+      for (let i = 0; i < k; i++) ed.ents.push({ t: ((i + 0.5) * ed.len) / k, nr: null });
+      ed.role = 'front';
+    }
+  }
+  const frontNow = edges.filter((e) => e.role === 'front');
+  for (const ed of edges) {
+    if (ed.role !== 'long') continue;
+    let near = null, nd = Infinity;
+    for (const f of frontNow) {
+      const d = Math.hypot(f.mid[0] - ed.mid[0], f.mid[1] - ed.mid[1]);
+      if (d < nd) { nd = d; near = f; }
+    }
+    const same = near && near.nrm[0] * ed.nrm[0] + near.nrm[1] * ed.nrm[1] > 0.3;
+    ed.role = !near || same || !residential ? 'plain' : 'back';
+    if (tower && ed.role === 'back' && rng.chance(0.5)) ed.role = 'plain';
+  }
 
   // ------------------------------------------------------------------ bays
 
-  function plinth(side, u, bw, cellar, vTop = PLINTH) {
+  function plinth(side, u, bw, cellar) {
     const holes = [];
     if (cellar) holes.push({ x: u + (bw - 0.8) / 2, y: 0.42, w: 0.8, h: 0.42, depth: 0.1 });
-    panel(side, M.waschbeton, u, -0.4, bw, vTop + 0.4, holes, { tint: pal.plinth });
-    if (cellar && !raw) addWindow(side, 'cellar', holes[0], { streak: false, sill: false, frame: new THREE.Color(0x5a5650) });
+    panel(side, M.waschbeton, u, -0.4, bw, PLINTH + 0.4, holes, { tint: pal.plinth });
+    if (cellar) addWindow(side, 'cellar', holes[0], new THREE.Color(0x5a5650), { streak: false, sill: false });
   }
 
   function attika(side, u, bw) {
-    if (built < floors) return;
     panel(side, M.facade, u, top, bw, 0.9, [], { tile: 1, tint: mul(pal.panel, 0.96) });
   }
 
   function windowBay(side, u, bw, kind) {
-    plinth(side, u, bw, kind === 'W');
-    const type = kind === 'W' ? (spec.wideType ?? 'wide') : 'narrow';
+    let type = kind === 'W' ? (tower && bw >= 2.9 ? 'tower' : 'wide') : 'narrow';
+    if (WINDOW_TYPES[type].w > bw - 0.35) type = 'narrow';
+    if (WINDOW_TYPES[type].w > bw - 0.3) return solidBay(side, u, bw, -1);
+    plinth(side, u, bw, kind === 'W' && bw > 2);
     for (let f = 0; f < floors; f++) {
-      if (!floorBuilt(f) || partial(f)) continue;
       const v0 = PLINTH + f * FH;
-      const hl = winHole(type, u, bw, v0);
+      const t = WINDOW_TYPES[type];
+      const hl = { x: u + (bw - t.w) / 2, y: v0 + t.sill, w: t.w, h: t.h, depth: 0.12 };
       panel(side, M.facade, u, v0, bw, FH, [hl], { tile: tileFor(v0), tint: panelTint() });
-      addWindow(side, type, hl);
+      addWindow(side, type, hl, frameCol());
     }
     attika(side, u, bw);
   }
 
-  function solidBay(side, u, bw, gi) {
+  function solidBay(side, u, bw, gi, ng = 4) {
     plinth(side, u, bw, false);
     for (let f = 0; f < floors; f++) {
-      if (!floorBuilt(f) || partial(f)) continue;
       const v0 = PLINTH + f * FH;
-      const pattern = pal.gable ?? 'plain';
+      const pattern = gi < 0 ? 'plain' : pal.gable ?? 'plain';
+      const inner = gi > 0 && gi < ng - 1;
       let tiled = false;
-      if (pattern === 'stripe') tiled = gi === 1;
-      else if (pattern === 'checker') tiled = gi > 0 && gi < 3 && (gi + f) % 2 === 0;
-      else if (pattern === 'band') tiled = f >= floors - 3 && gi > 0 && gi < 3;
-      else if (pattern === 'edges') tiled = gi === 0 || gi === 3;
-      if (tiled && !raw) panel(side, M.tiles, u, v0, bw, FH, [], { tint: pal.tile });
+      if (pattern === 'stripe') tiled = gi === 1 || (ng > 4 && gi === ng - 2);
+      else if (pattern === 'checker') tiled = inner && (gi + f) % 2 === 0;
+      else if (pattern === 'band') tiled = f >= floors - 3 && inner;
+      else if (pattern === 'edges') tiled = gi === 0 || gi === ng - 1;
+      if (tiled) panel(side, M.tiles, u, v0, bw, FH, [], { tint: pal.tile });
       else panel(side, M.facade, u, v0, bw, FH, [], { tile: tileFor(v0), tint: panelTint() });
     }
     attika(side, u, bw);
   }
 
-  function stairBay(side, u, sec) {
+  function stairBay(side, u, nr) {
     const bw = 2.4;
-    const tiled = pal.stair === 'tiles' && !raw;
+    const tiled = pal.stair === 'tiles';
     const mat = tiled ? M.tiles : M.facade;
     const tint = tiled ? pal.tile : pal.panel;
     // ground: entrance door, stairwell window above the canopy
     const door = { x: u + 0.45, y: 0.3, w: 1.5, h: 2.3, depth: 0.3 };
     const win0 = { x: u + 0.6, y: PLINTH + 1.75, w: 1.2, h: 1.05, depth: 0.12 };
-    panel(side, mat, u, -0.4, bw, PLINTH + FH + 0.4, [door, win0], tiled ? { tint } : { tile: 3, tint: panelTint() });
-    if (!raw) {
-      windows.add('entrance', side.matrix(door.x + 0.75, door.y + 1.15, 0.3), seed(), new THREE.Color(0x6a4a30), { reveal: 0.3, streak: false, sill: false });
-    }
-    addWindow(side, 'stair', win0, { streak: false });
+    const upper = floors > 1;
+    panel(side, mat, u, -0.4, bw, PLINTH + (upper ? FH : FH) + 0.4, upper ? [door, win0] : [door], tiled ? { tint } : { tile: 3, tint: panelTint() });
+    windows.add('entrance', side.matrix(door.x + 0.75, door.y + 1.15, flat ? -0.012 : 0.3), kit.seed(), new THREE.Color(0x6a4a30), { reveal: 0.3, streak: false, sill: false, flat });
+    if (upper) addWindow(side, 'stair', win0, frameCol(), { streak: false });
     for (let f = 1; f < floors; f++) {
-      if (!floorBuilt(f) || partial(f)) continue;
       const v0 = PLINTH + f * FH;
       const hl = { x: u + 0.6, y: v0 + 1.55, w: 1.2, h: 1.05, depth: 0.12 };
       panel(side, mat, u, v0, bw, FH, [hl], tiled ? { tint } : { tile: tileFor(v0), tint: panelTint() });
-      addWindow(side, 'stair', hl, { streak: !tiled });
+      addWindow(side, 'stair', hl, frameCol(), { streak: !tiled });
     }
     attika(side, u, bw);
-    if (raw) return;
 
     // entrance landing, steps, canopy, lamp, house number, bell panel
     const cTint = mul(pal.panel, 0.92);
@@ -239,148 +320,165 @@ export function buildPlattenbau(ctx, spec) {
     sideBox(side, M.galv, u + 0.12, u + 0.34, 1.05, 1.55, -0.03, 0, { skip: 'i' });
     details.entranceLamps.push(side.p(u + bw / 2, 2.66, -0.85));
     details.lightPools.push({ pos: side.p(u + bw / 2, 0.33, -1.2), r: 2.6, kind: 'entrance' });
-    const num = spec.numbers?.[sec] ?? sec + 1;
-    ctx.sign(side, `nr${num}`, u + bw - 0.22, 2.15, 0.32, 0.24, -0.012);
+    if (nr) ctx.sign(side, `nr${nr}`, u + bw - 0.22, 2.15, 0.32, 0.24, -0.012);
     for (const [d0, d1, y] of [[-1.9, 0, 0.3], [-2.3, -1.9, 0.15]]) {
       const a = side.p(u - 0.2, 0, d0), b = side.p(u + bw + 0.2, 0, d1);
       ctx.ground.push({ x0: Math.min(a.x, b.x), x1: Math.max(a.x, b.x), z0: Math.min(a.z, b.z), z1: Math.max(a.z, b.z), y });
     }
   }
 
-  function loggiaBay(side, u, mirror, sec) {
-    const bw = 3.6;
-    const accent = raw ? mul(pal.panel, 0.95) : pal.accent;
+  function loggiaBay(side, u, bw, mirror) {
+    const accent = pal.accent;
     panel(side, M.waschbeton, u, -0.4, bw, PLINTH + 0.2, [], { tint: pal.plinth });
     const concreteTint = mul(pal.panel, 0.94);
+    const tilesParapet = pal.parapet === 'tiles';
     for (let f = 0; f < floors; f++) {
-      if (!floorBuilt(f)) continue;
       const y = PLINTH + f * FH;
       const yc = y + FH - 0.2;
       // slab edge, piers
       panel(side, M.concrete, u, y - 0.2, bw, 0.2, [], { tint: concreteTint });
-      if (partial(f)) continue;
       panel(side, M.concrete, u, y, 0.08, FH - 0.2, [], { tint: concreteTint });
       panel(side, M.concrete, u + bw - 0.08, y, 0.08, FH - 0.2, [], { tint: concreteTint });
       // parapet with metal coping
-      panel(side, pal.parapet === 'tiles' && !raw ? M.tiles : M.ribbed, u + 0.08, y, bw - 0.16, 1.05, [], { tint: pal.parapet === 'tiles' && !raw ? pal.tile : accent, localV: pal.parapet !== 'tiles' });
+      panel(side, tilesParapet ? M.tiles : M.ribbed, u + 0.08, y, bw - 0.16, 1.05, [], { tint: tilesParapet ? pal.tile : accent, localV: !tilesParapet });
       sideBox(side, M.galv, u + 0.08, u + bw - 0.08, y + 1.05, y + 1.09, -0.03, 0.12, { skip: 'il' });
       // the recess: floor, ceiling, side walls, back wall with door and window
       const ui0 = u + 0.08, ui1 = u + bw - 0.08;
       const fl = mul(concreteTint, 0.75), cl = mul(concreteTint, 0.55);
       const sc = M.concrete.userData.uvScale;
-      batch.quad(M.concrete, side.p(ui0, y, 0.12), side.p(ui1, y, 0.12), side.p(ui1, y, LD), side.p(ui0, y, LD), UP,
-        [ui0 * sc, 0, ui1 * sc, 0, ui1 * sc, LD * sc, ui0 * sc, LD * sc], [fl, fl, mul(fl, 0.7), mul(fl, 0.7)]);
       batch.quad(M.concrete, side.p(ui0, yc, 0), side.p(ui1, yc, 0), side.p(ui1, yc, LD), side.p(ui0, yc, LD), DOWN,
         [ui0 * sc, 0, ui1 * sc, 0, ui1 * sc, LD * sc, ui0 * sc, LD * sc], [cl, cl, mul(cl, 0.75), mul(cl, 0.75)]);
-      const sw = mul(concreteTint, 0.8), swi = mul(concreteTint, 0.55);
-      batch.quad(M.concrete, side.p(ui0, y, 0), side.p(ui0, y, LD), side.p(ui0, yc, LD), side.p(ui0, yc, 0), side.U,
-        [0, y * sc, LD * sc, y * sc, LD * sc, yc * sc, 0, yc * sc], [sw, swi, swi, sw]);
-      batch.quad(M.concrete, side.p(ui1, y, 0), side.p(ui1, y, LD), side.p(ui1, yc, LD), side.p(ui1, yc, 0), side.nU,
-        [0, y * sc, LD * sc, y * sc, LD * sc, yc * sc, 0, yc * sc], [sw, swi, swi, sw]);
-      const doorX = mirror ? ui1 - 0.25 - 0.85 : ui0 + 0.25;
-      const winX = mirror ? doorX - 0.3 - 1.5 : doorX + 0.85 + 0.3;
-      const door = { x: doorX, y: y + 0.02, w: 0.85, h: 2.2, depth: 0.12 };
-      const win = { x: winX, y: y + 0.85, w: 1.5, h: 1.5, depth: 0.12 };
-      panel(side, M.facade, ui0, y, ui1 - ui0, yc - y, [door, win], { d: LD, tile: 0, tint: mul(pal.panel, 0.95), ao: 0.72 });
-      addWindow(side, 'ldoor', door, { d: LD, streak: false, sill: false });
-      addWindow(side, 'lwin', win, { d: LD, streak: false });
-
-      if (!raw) {
-        // what people keep on their loggia
-        const r = rng.next();
-        if (r < 0.34) {
-          const fx = ui0 + 0.4 + rng.next() * (ui1 - ui0 - 1.4);
-          details.flowerBoxes.push(side.matrix(fx + 0.5, y + 1.09, 0.2));
-        } else if (r < 0.5 && f > 0) {
-          const n = 2 + rng.int(0, 3);
-          for (let k = 0; k < n; k++) {
-            const lx = ui0 + 0.3 + rng.next() * (ui1 - ui0 - 0.6);
-            const m = side.matrix(lx, y + 1.95, 0.55 + rng.next() * 0.4);
-            details.laundry.push({ m, w: 0.4 + rng.next() * 0.5, h: 0.35 + rng.next() * 0.45, c: rng.next() });
-          }
-        }
-        if (rng.chance(0.08)) details.awnings.push({ m: side.matrix((ui0 + ui1) / 2, yc - 0.05, 0.02), w: ui1 - ui0, c: rng.next() });
+      if (!flat) {
+        batch.quad(M.concrete, side.p(ui0, y, 0.12), side.p(ui1, y, 0.12), side.p(ui1, y, LD), side.p(ui0, y, LD), UP,
+          [ui0 * sc, 0, ui1 * sc, 0, ui1 * sc, LD * sc, ui0 * sc, LD * sc], [fl, fl, mul(fl, 0.7), mul(fl, 0.7)]);
+        const sw = mul(concreteTint, 0.8), swi = mul(concreteTint, 0.55);
+        batch.quad(M.concrete, side.p(ui0, y, 0), side.p(ui0, y, LD), side.p(ui0, yc, LD), side.p(ui0, yc, 0), side.U,
+          [0, y * sc, LD * sc, y * sc, LD * sc, yc * sc, 0, yc * sc], [sw, swi, swi, sw]);
+        batch.quad(M.concrete, side.p(ui1, y, 0), side.p(ui1, y, LD), side.p(ui1, yc, LD), side.p(ui1, yc, 0), side.nU,
+          [0, y * sc, LD * sc, y * sc, LD * sc, yc * sc, 0, yc * sc], [sw, swi, swi, sw]);
       }
+      const winW = bw >= 3.4 ? 1.5 : 1.2;
+      const doorX = mirror ? ui1 - 0.2 - 0.85 : ui0 + 0.2;
+      const winX = mirror ? doorX - 0.25 - winW : doorX + 0.85 + 0.25;
+      const door = { x: doorX, y: y + 0.02, w: 0.85, h: 2.2, depth: 0.12 };
+      const win = { x: winX, y: y + 0.85, w: winW, h: 1.5, depth: 0.12 };
+      const holes = winX > ui0 + 0.05 && winX + winW < ui1 - 0.05 ? [door, win] : [door];
+      panel(side, M.facade, ui0, y, ui1 - ui0, yc - y, holes, { d: LD, tile: 0, tint: mul(pal.panel, 0.95), ao: 0.72 });
+      addWindow(side, 'ldoor', door, frameCol(), { d: LD, streak: false, sill: false });
+      if (holes.length > 1) addWindow(side, winW > 1.3 ? 'lwin' : 'narrow', win, frameCol(), { d: LD, streak: false });
+
+      // what people keep on their loggia
+      const r = flat ? 1 : rng.next();
+      if (r < 0.34) {
+        const fx = ui0 + 0.4 + rng.next() * Math.max(0.1, ui1 - ui0 - 1.4);
+        details.flowerBoxes.push(side.matrix(fx + 0.5, y + 1.09, 0.2));
+      } else if (r < 0.5 && f > 0) {
+        const k = 2 + rng.int(0, 3);
+        for (let i = 0; i < k; i++) {
+          const lx = ui0 + 0.3 + rng.next() * (ui1 - ui0 - 0.6);
+          details.laundry.push({ m: side.matrix(lx, y + 1.95, 0.55 + rng.next() * 0.4), w: 0.4 + rng.next() * 0.5, h: 0.35 + rng.next() * 0.45, c: rng.next() });
+        }
+      }
+      if (!flat && rng.chance(0.08)) details.awnings.push({ m: side.matrix((ui0 + ui1) / 2, yc - 0.05, 0.02), w: ui1 - ui0, c: rng.next() });
     }
-    if (built >= floors) panel(side, M.concrete, u, top - 0.2, bw, 0.2, [], { tint: mul(pal.panel, 0.94) });
+    panel(side, M.concrete, u, top - 0.2, bw, 0.2, [], { tint: mul(pal.panel, 0.94) });
     attika(side, u, bw);
   }
 
-  // ------------------------------------------------------------------ facades
+  /** Window bays filling u0..u1 on a facade. */
+  function fillSpan(side, u0, u1) {
+    const s = u1 - u0;
+    if (s < 0.05) return;
+    if (s < 1.6) return solidBay(side, u0, s, -1);
+    const k = Math.max(1, Math.round(s / 3.0));
+    const bw = s / k;
+    for (let i = 0; i < k; i++) windowBay(side, u0 + i * bw, bw, bw >= 2.9 && i % 2 === 0 ? 'W' : bw >= 2.9 ? 'N' : bw >= 2.3 ? 'W' : 'N');
+  }
 
-  const fs = sides.front;
-  for (let s = 0; s < sections; s++) {
-    let u = s * SECTION;
-    for (const [k, bw] of FRONT_BAYS) {
-      if (k === 'S') stairBay(fs, u, s);
-      else windowBay(fs, u, bw, k);
-      u += bw;
+  // ------------------------------------------------------------------ facades
+  const stairs = [];
+  for (const ed of edges) {
+    const side = Side.fromEdge(ed.a, ed.b, ed.nrm);
+    const L = ed.len;
+    // edge parameter t runs from a; u runs from O
+    const toU = (t) => (side.O.x === ed.a[0] && side.O.z === ed.a[1] ? t : L - t);
+    if (ed.role === 'front') {
+      const ents = ed.ents.map((e) => ({ u: Math.max(1.2, Math.min(L - 1.2, toU(e.t))), nr: e.nr })).sort((a, b) => a.u - b.u);
+      const kept = [];
+      for (const e of ents) if (!kept.length || e.u - kept[kept.length - 1].u > 3.2) kept.push(e);
+      let u = 0;
+      for (const e of kept) {
+        const s0 = e.u - 1.2;
+        if (L < 2.4) break;
+        fillSpan(side, u, s0);
+        stairBay(side, s0, e.nr);
+        stairs.push(side.p(e.u, 0, 4.0));
+        u = s0 + 2.4;
+      }
+      fillSpan(side, u, L);
+    } else if (ed.role === 'plain') {
+      fillSpan(side, 0, L);
+    } else if (ed.role === 'back') {
+      const k = Math.max(1, Math.round(L / 3.6));
+      const bw = L / k;
+      for (let i = 0; i < k; i++) {
+        const loggia = bw >= 2.9 && floors >= 4 && (k < 3 ? i === 0 : i % 4 === 0 || i % 4 === 3);
+        if (loggia) loggiaBay(side, i * bw, bw, i % 4 === 0);
+        else windowBay(side, i * bw, bw, 'W');
+      }
+    } else if (ed.role === 'gable') {
+      const k = Math.max(1, Math.round(L / 3.0));
+      const bw = L / k;
+      for (let i = 0; i < k; i++) {
+        if (tower && bw >= 2.6) windowBay(side, i * bw, bw, 'W');
+        else solidBay(side, i * bw, bw, i, k);
+      }
+    } else {
+      solidBay(side, 0, L, -1);
     }
-  }
-  const bs = sides.back;
-  for (let s = 0; s < sections; s++) {
-    let u = s * SECTION;
-    BACK_BAYS.forEach(([k, bw], i) => {
-      if (k === 'L') loggiaBay(bs, u, i === 0, s);
-      else windowBay(bs, u, bw, 'W');
-      u += bw;
-    });
-  }
-  const gableBays = D >= 14 ? [3.6, 3.6, 3.6, 3.6] : [2.4, 3.6, 3.6, 2.4];
-  const scale = D / gableBays.reduce((a, b) => a + b, 0);
-  for (const gs of [sides.left, sides.right]) {
-    let u = 0;
-    gableBays.forEach((bw0, gi) => {
-      const bw = bw0 * scale;
-      if (spec.gableWindows && bw >= 3) windowBay(gs, u, bw, 'W');
-      else solidBay(gs, u, bw, gi);
-      u += bw;
-    });
+    // roof edge coping
+    sideBox(side, M.metal, -0.06, L + 0.06, top + 0.88, top + 0.97, -0.06, 0.32, { skip: 'i', cast: false });
+    ctx.colliders.push({ seg: [ed.a[0], ed.a[1], ed.b[0], ed.b[1]] });
   }
 
   // ------------------------------------------------------------------ roof
-
-  const roofY = built >= floors ? top + 0.75 : PLINTH + built * FH;
+  const roofY = top + 0.75;
   {
-    const a = W(-L / 2, D / 2), b = W(L / 2, D / 2), c = W(L / 2, -D / 2), d = W(-L / 2, -D / 2);
-    for (const p of [a, b, c, d]) p.y = roofY;
-    batch.quad(raw ? M.concrete : M.roof, a, b, c, d, UP, [0, 0, L * 0.5, 0, L * 0.5, D * 0.5, 0, D * 0.5], raw ? [0.7, 0.7, 0.7] : [1, 1, 1]);
+    const contour = poly.map(([x, z]) => new THREE.Vector2(x, z));
+    const tris = THREE.ShapeUtils.triangulateShape(contour, []);
+    const pos = [], idx = [];
+    for (const [x, z] of poly) pos.push(x, roofY, z);
+    for (const t of tris) idx.push(t[0], t[1], t[2]);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    // make sure the roof faces up
+    if (g.attributes.normal.getY(0) < 0) { const I = g.index.array; for (let i = 0; i < I.length; i += 3) { const t = I[i + 1]; I[i + 1] = I[i + 2]; I[i + 2] = t; } g.computeVertexNormals(); }
+    batch.add(M.roof, g, new THREE.Matrix4(), { uv: 'world', uvScale: 0.5, cast: false });
   }
-  if (raw) {
-    // dark void behind the open window holes
-    const c = W(0, 0);
-    batch.box(M.concrete, c.x, roofY / 2 - 0.1, c.z, L - 2.8, roofY - 0.1, D - 2.8, { ry: rot, color: [0.1, 0.1, 0.1] });
-  } else {
-    for (const [s, len] of [[sides.front, L], [sides.back, L], [sides.left, D], [sides.right, D]]) {
-      sideBox(s, M.metal, -0.06, len + 0.06, top + 0.88, top + 0.97, -0.06, 0.32, { skip: 'i' });
-    }
-    for (let s = 0; s < sections; s++) {
-      const lx = -L / 2 + s * SECTION + 7.2;
-      if (floors >= 9) {
-        const c = W(lx, 1.2);
-        batch.box(M.concrete, c.x, roofY + 1.4, c.z, 3.4, 2.8, 6.2, { ry: rot, color: mul(pal.panel, 0.9) });
-        batch.box(M.metal, c.x, roofY + 2.85, c.z, 3.6, 0.1, 6.4, { ry: rot });
-      } else {
-        const c = W(lx, 3.0);
-        batch.box(M.concrete, c.x, roofY + 1.0, c.z, 2.6, 2.0, 3.0, { ry: rot, color: mul(pal.panel, 0.9) });
-      }
-      const n = 2 + rng.int(0, 3);
-      for (let k = 0; k < n; k++) {
-        const p = W(lx + (rng.next() - 0.5) * 12, (rng.next() - 0.5) * (D - 3));
-        details.antennas.push({ x: p.x, y: roofY, z: p.z, ry: rng.next() * Math.PI, h: 2.5 + rng.next() * 2.5 });
-      }
-      for (let k = 0; k < 2; k++) {
-        const p = W(lx + (rng.next() - 0.5) * 10, (rng.next() - 0.5) * (D - 4));
-        batch.box(M.concrete, p.x, roofY + 0.45, p.z, 0.5, 0.9, 0.5, { ry: rot, color: mul(pal.panel, 0.8) });
-      }
+  // lift machine rooms over the stairwells, vents, antennas
+  for (const p of stairs) {
+    if (!pointInPolygon(p.x, p.z, poly)) continue;
+    const ry = Math.atan2(-rect.dirZ, rect.dirX);
+    if (floors >= 9) {
+      batch.box(M.concrete, p.x, roofY + 1.4, p.z, 3.4, 2.8, 5.2, { ry: ry + Math.PI / 2, color: mul(pal.panel, 0.9) });
+      batch.box(M.metal, p.x, roofY + 2.85, p.z, 3.6, 0.1, 5.4, { ry: ry + Math.PI / 2 });
+    } else {
+      batch.box(M.concrete, p.x, roofY + 1.0, p.z, 2.6, 2.0, 3.0, { ry: ry + Math.PI / 2, color: mul(pal.panel, 0.9) });
     }
   }
-
-  // footprint for collisions, ground AO and the shadow-blob under the slab
-  const corners = [W(-L / 2, -D / 2), W(L / 2, -D / 2), W(L / 2, D / 2), W(-L / 2, D / 2)];
-  const xs = corners.map((p) => p.x), zs = corners.map((p) => p.z);
-  const box = { x0: Math.min(...xs), x1: Math.max(...xs), z0: Math.min(...zs), z1: Math.max(...zs) };
-  ctx.colliders.push(box);
-  details.footprints.push(box);
-  return { box, top, L, D, sides };
+  const area = Math.abs(polygonArea(poly));
+  const nAnt = Math.min(40, Math.round(area / 90));
+  for (let k = 0, tries = 0; k < nAnt && tries < nAnt * 10; tries++) {
+    const x = rect.cx + (rng.next() - 0.5) * rect.len * Math.abs(rect.dirX) + (rng.next() - 0.5) * rect.wid * Math.abs(rect.dirZ);
+    const z = rect.cz + (rng.next() - 0.5) * rect.len * Math.abs(rect.dirZ) + (rng.next() - 0.5) * rect.wid * Math.abs(rect.dirX);
+    if (!pointInPolygon(x, z, poly)) continue;
+    if (residential && (!flat || k % 4 === 0)) details.antennas.push({ x, y: roofY, z, ry: rng.next() * Math.PI, h: 2.5 + rng.next() * 2.5 });
+    if (k % 3 === 0 && !flat) batch.box(M.concrete, x, roofY + 0.45, z, 0.5, 0.9, 0.5, { color: mul(pal.panel, 0.8) });
+    k++;
+  }
+  details.footprints.push(poly);
+  batch.noCast = false;
+  return { top, edges };
 }

@@ -16,12 +16,18 @@ const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1);
  * materials multiply in (vertexColors), used for per-building tints and baked AO.
  */
 export class GeoBatch {
-  constructor() {
+  /** chunk: grid size in metres for splitting shadow-casting geometry, so it can be culled. */
+  constructor({ chunk = 0, castOnlyChunked = false } = {}) {
     this.groups = new Map();
+    this.chunk = chunk;
+    this.castOnlyChunked = castOnlyChunked; // only the heavy facade materials cast shadows
+    this.noCast = false; // set while adding distant, low-detail geometry
   }
 
-  group(mat, cast = true, receive = true) {
-    const key = mat.uuid + (cast ? '|c' : '') + (receive ? '|r' : '');
+  group(mat, cast = true, receive = true, x = 0, z = 0) {
+    cast = cast && !this.noCast && (!this.castOnlyChunked || !!mat.userData.chunk);
+    let key = mat.uuid + (cast ? '|c' : '') + (receive ? '|r' : '');
+    if (cast && this.chunk && mat.userData.chunk) key += '#' + Math.floor(x / this.chunk) + ',' + Math.floor(z / this.chunk);
     let g = this.groups.get(key);
     if (!g) {
       g = { mat, cast, receive, pos: [], nor: [], uv: [], col: [], idx: [] };
@@ -35,7 +41,7 @@ export class GeoBatch {
    * uv: [u0,v0, u1,v1, u2,v2, u3,v3]; col: [r,g,b] or four [r,g,b].
    */
   quad(mat, a, b, c, d, n, uv, col, opts) {
-    const g = this.group(mat, opts?.cast ?? true, opts?.receive ?? true);
+    const g = this.group(mat, opts?.cast ?? true, opts?.receive ?? true, a.x, a.z);
     const base = g.pos.length / 3;
     g.pos.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z, d.x, d.y, d.z);
     for (let i = 0; i < 4; i++) g.nor.push(n.x, n.y, n.z);
@@ -55,8 +61,9 @@ export class GeoBatch {
    * on the dominant axis, scaled by uvScale = repeats per metre).
    */
   add(mat, geom, matrix, { color = [1, 1, 1], uv = 'keep', uvScale = 1, uvOffset = null, aoFn = null, cast = true, receive = true } = {}) {
-    const g = this.group(mat, cast, receive);
     const P = geom.attributes.position, N = geom.attributes.normal, U = geom.attributes.uv, C = geom.attributes.color;
+    _v.fromBufferAttribute(P, 0).applyMatrix4(matrix);
+    const g = this.group(mat, cast, receive, _v.x, _v.z);
     _m3.getNormalMatrix(matrix);
     const flip = matrix.determinant() < 0;
     const base = g.pos.length / 3;

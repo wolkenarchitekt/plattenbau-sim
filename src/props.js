@@ -293,20 +293,6 @@ export function hexPlanter(ctx, x, z, rng) {
   circleCollider(ctx, x, z, 0.8);
 }
 
-/** Row of U-shaped lawn guard hoops ("Rasenschutzbügel") from a to b. */
-export function lawnHoops(ctx, ax, az, bx, bz, step = 1.25) {
-  const { M } = ctx;
-  const len = Math.hypot(bx - ax, bz - az);
-  const n = Math.floor(len / step);
-  const ry = Math.atan2(-(bz - az), bx - ax);
-  const g = new THREE.TorusGeometry(0.32, 0.016, 4, 8, Math.PI);
-  g.deleteAttribute('uv');
-  for (let i = 0; i <= n; i++) {
-    const t = n ? i / n : 0;
-    put(ctx, M.galv, g, ax + (bx - ax) * t, 0.08, az + (bz - az) * t, ry, { cast: false });
-  }
-}
-
 export function hedge(ctx, x0, z0, x1, z1, h = 0.95, w = 0.8) {
   const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
   const len = Math.hypot(x1 - x0, z1 - z0);
@@ -432,18 +418,19 @@ export function pingPong(ctx, x, z, ry) {
 
 // ------------------------------------------------------------------- instanced roof/loggia bits
 
+/** TV aerial on a mast: thin flat strips instead of boxes (rendered double-sided). */
 export function antennaGeometry() {
   const parts = [];
-  parts.push(new THREE.CylinderGeometry(0.025, 0.03, 1, 5).translate(0, 0.5, 0));
+  parts.push(new THREE.CylinderGeometry(0.025, 0.03, 1, 4, 1, true).translate(0, 0.5, 0));
   for (const [y, len] of [[0.8, 1.7], [0.55, 1.3]]) {
-    parts.push(new THREE.BoxGeometry(len, 0.025, 0.025).translate(len * 0.25, y, 0));
+    parts.push(new THREE.PlaneGeometry(len, 0.025).translate(len * 0.25, y, 0));
     for (let k = 0; k < 5; k++) {
       const el = 0.28 + (k === 0 ? 0.25 : 0) - k * 0.02;
-      parts.push(new THREE.BoxGeometry(0.012, 0.012, el * 2).translate(-len * 0.25 + (k / 4) * len, y, 0));
+      parts.push(new THREE.PlaneGeometry(0.014, el * 2).rotateX(-Math.PI / 2).translate(-len * 0.25 + (k / 4) * len, y, 0));
     }
   }
-  for (const g of parts) if (g.attributes.uv) g.deleteAttribute('uv');
-  return mergeGeometries(parts);
+  for (const g of parts) { if (g.attributes.uv) g.deleteAttribute('uv'); }
+  return mergeGeometries(parts.map((g) => (g.index ? g.toNonIndexed() : g)));
 }
 
 export function flowerBoxGeometry(rng) {
@@ -457,10 +444,92 @@ export function flowerBoxGeometry(rng) {
     return g;
   };
   parts.push(col(new THREE.BoxGeometry(1.0, 0.17, 0.19).translate(0, 0.085, 0), [0.55, 0.28, 0.16]));
-  for (let k = 0; k < 8; k++) {
-    const x = -0.44 + (k / 7) * 0.88 + (rng.next() - 0.5) * 0.06, z = (rng.next() - 0.5) * 0.1;
-    parts.push(col(new THREE.OctahedronGeometry(0.09, 0).scale(1, 0.7, 1).translate(x, 0.2 + rng.next() * 0.05, z), [0.18, 0.34, 0.12]));
-    if (k % 2 === 0) parts.push(col(new THREE.OctahedronGeometry(0.06, 0).translate(x + 0.03, 0.28 + rng.next() * 0.05, z), k % 4 ? [0.78, 0.08, 0.08] : [0.85, 0.3, 0.5]));
+  for (let k = 0; k < 4; k++) {
+    const x = -0.36 + (k / 3) * 0.72 + (rng.next() - 0.5) * 0.06;
+    parts.push(col(new THREE.OctahedronGeometry(0.15, 0).scale(1.1, 0.6, 0.7).translate(x, 0.22, 0), [0.18, 0.34, 0.12]));
+    parts.push(col(new THREE.OctahedronGeometry(0.07, 0).translate(x + 0.04, 0.3, 0.02), k % 2 ? [0.78, 0.08, 0.08] : [0.85, 0.3, 0.5]));
   }
   return mergeGeometries(parts);
+}
+
+// ------------------------------------------------------------------------ small street items
+
+/** Litter bin on a post. */
+export function litterBin(ctx, x, z, ry) {
+  const { M } = ctx;
+  put(ctx, M.galv, rodBetween(V(0, 0, 0), V(0, 0.95, 0), 0.03, 5), x, 0, z, ry);
+  const bin = new THREE.CylinderGeometry(0.2, 0.17, 0.5, 10, 1, true);
+  bin.translate(0, 0.72, 0.2);
+  put(ctx, M.paint, bin, x, 0, z, ry, { color: [0.3, 0.42, 0.3] });
+  circleCollider(ctx, x, z, 0.12);
+}
+
+/** Row of bicycle hoops. */
+export function bikeStand(ctx, x, z, ry, n = 4) {
+  const g = new THREE.TorusGeometry(0.36, 0.02, 4, 10, Math.PI);
+  g.deleteAttribute('uv');
+  for (let i = 0; i < n; i++) put(ctx, ctx.M.galv, g, x + rot((i - (n - 1) / 2) * 0.8, 0, ry)[0], 0.05, z + rot((i - (n - 1) / 2) * 0.8, 0, ry)[1], ry + Math.PI / 2, { cast: false });
+}
+
+/** Yellow Deutsche Post letterbox on a post. */
+export function postBox(ctx, x, z, ry) {
+  const { M } = ctx;
+  put(ctx, M.galv, rodBetween(V(0, 0, 0), V(0, 0.9, 0), 0.035, 6), x, 0, z, ry);
+  const box = new THREE.BoxGeometry(0.42, 0.6, 0.3);
+  box.translate(0, 1.15, 0);
+  put(ctx, M.paint, box, x, 0, z, ry, { color: [0.88, 0.7, 0.08] });
+  const lid = new THREE.CylinderGeometry(0.15, 0.15, 0.42, 10, 1, false, 0, Math.PI);
+  lid.rotateZ(Math.PI / 2);
+  lid.translate(0, 1.45, 0);
+  put(ctx, M.paint, lid, x, 0, z, ry, { color: [0.88, 0.7, 0.08] });
+  circleCollider(ctx, x, z, 0.25);
+}
+
+/** Bottle banks for the SERO collection. */
+export function glassContainers(ctx, x, z, ry) {
+  const { M } = ctx;
+  const cols = [[0.25, 0.42, 0.28], [0.8, 0.8, 0.76], [0.45, 0.3, 0.2]];
+  for (let i = 0; i < 3; i++) {
+    const g = new THREE.CylinderGeometry(0.62, 0.7, 1.5, 12);
+    g.translate((i - 1) * 1.55, 0.75, 0);
+    put(ctx, M.paint, g, x, 0, z, ry, { color: cols[i] });
+    const top = new THREE.SphereGeometry(0.62, 12, 4, 0, Math.PI * 2, 0, Math.PI / 2);
+    top.scale(1, 0.45, 1);
+    top.translate((i - 1) * 1.55, 1.5, 0);
+    put(ctx, M.paint, top, x, 0, z, ry, { color: cols[i] });
+  }
+  rectCollider(ctx, x, z, 4.6, 1.4, ry);
+}
+
+/** Fence along a polyline: posts and a textured, alpha-tested infill. kind: 'picket' | 'mesh'. */
+export function fenceRun(ctx, pts, kind = 'mesh', h = 1.3) {
+  const { M, batch } = ctx;
+  const mat = kind === 'picket' ? M.fencePicket : M.fenceMesh;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const [ax, az] = pts[i], [bx, bz] = pts[i + 1];
+    const len = Math.hypot(bx - ax, bz - az);
+    if (len < 0.2) continue;
+    const n = new THREE.Vector3(-(bz - az) / len, 0, (bx - ax) / len);
+    const A = V(ax, 0.02, az), B = V(bx, 0.02, bz), C = V(bx, h, bz), D = V(ax, h, az);
+    const rep = Math.max(1, Math.round(len / 2));
+    batch.quad(mat, A, B, C, D, n, [0, 0, rep, 0, rep, 1, 0, 1], [1, 1, 1], { cast: true });
+    const posts = Math.max(1, Math.round(len / 2.5));
+    for (let k = 0; k <= posts; k++) {
+      const t = k / posts;
+      batch.box(kind === 'picket' ? M.wood : M.galv, ax + (bx - ax) * t, h / 2 + 0.03, az + (bz - az) * t, 0.07, h + 0.06, 0.07, { color: kind === 'picket' ? [0.5, 0.42, 0.34] : [0.8, 0.8, 0.8] });
+    }
+    ctx.colliders.push({ seg: [ax, az, bx, bz] });
+  }
+}
+
+/** Low wall along a polyline. */
+export function wallRun(ctx, pts, h = 1.0, mat = null, color = [0.85, 0.83, 0.8]) {
+  const { M, batch } = ctx;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const [ax, az] = pts[i], [bx, bz] = pts[i + 1];
+    const len = Math.hypot(bx - ax, bz - az);
+    if (len < 0.2) continue;
+    batch.box(mat ?? M.concrete, (ax + bx) / 2, h / 2, (az + bz) / 2, len + 0.2, h, 0.24, { ry: Math.atan2(-(bz - az), bx - ax), color });
+    ctx.colliders.push({ seg: [ax, az, bx, bz] });
+  }
 }

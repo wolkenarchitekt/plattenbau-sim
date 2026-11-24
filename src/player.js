@@ -12,8 +12,10 @@ class ColliderGrid {
     this.cell = cell;
     this.map = new Map();
     for (const c of list) {
-      const x0 = c.r != null ? c.x - c.r : c.x0, x1 = c.r != null ? c.x + c.r : c.x1;
-      const z0 = c.r != null ? c.z - c.r : c.z0, z1 = c.r != null ? c.z + c.r : c.z1;
+      let x0, x1, z0, z1;
+      if (c.seg) { const [ax, az, bx, bz] = c.seg; x0 = Math.min(ax, bx); x1 = Math.max(ax, bx); z0 = Math.min(az, bz); z1 = Math.max(az, bz); }
+      else if (c.r != null) { x0 = c.x - c.r; x1 = c.x + c.r; z0 = c.z - c.r; z1 = c.z + c.r; }
+      else { x0 = c.x0; x1 = c.x1; z0 = c.z0; z1 = c.z1; }
       for (let gx = Math.floor(x0 / cell); gx <= Math.floor(x1 / cell); gx++) {
         for (let gz = Math.floor(z0 / cell); gz <= Math.floor(z1 / cell); gz++) {
           const k = gx * 73856093 ^ gz * 19349663;
@@ -138,7 +140,15 @@ export class Player {
     const near = this.grid.near(x, z);
     for (let it = 0; it < 3; it++) {
       for (const c of near) {
-        if (c.r != null) {
+        if (c.seg) {
+          // walls: push out of the segment along its normal
+          const [ax, az, bx, bz] = c.seg;
+          const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz || 1e-9;
+          const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2));
+          const px = ax + dx * t, pz = az + dz * t;
+          const ex = x - px, ez = z - pz, d = Math.hypot(ex, ez);
+          if (d < RADIUS && d > 1e-6) { x = px + (ex / d) * RADIUS; z = pz + (ez / d) * RADIUS; }
+        } else if (c.r != null) {
           const dx = x - c.x, dz = z - c.z, d = Math.hypot(dx, dz), m = c.r + RADIUS;
           if (d < m && d > 1e-6) { x = c.x + (dx / d) * m; z = c.z + (dz / d) * m; }
         } else if (x > c.x0 - RADIUS && x < c.x1 + RADIUS && z > c.z0 - RADIUS && z < c.z1 + RADIUS) {
@@ -148,7 +158,9 @@ export class Player {
         }
       }
     }
-    return [clamp(x, -BOUND, BOUND), clamp(z, -BOUND, BOUND)];
+    const r = Math.hypot(x, z), bound = this.world.walkRadius ?? BOUND;
+    if (r > bound) { x *= bound / r; z *= bound / r; }
+    return [x, z];
   }
 
   /** Smoothly follow the ground (kerbs, steps) under the given point. */

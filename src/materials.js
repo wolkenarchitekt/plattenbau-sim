@@ -36,11 +36,19 @@ export function createMaterials(T) {
     signs: std({ map: T.signs.texture, alphaTest: 0.4, roughness: 0.45 }, 1, 'signs'),
     glass: std({ color: 0x5a6a70, roughness: 0.04, metalness: 0.1, transparent: true, opacity: 0.32, depthWrite: false, envMapIntensity: 1.6 }, 1, 'glass'),
     darkGlass: std({ color: 0x1a2226, roughness: 0.05, metalness: 0.35, envMapIntensity: 1.3 }, 1, 'darkGlass'),
+    plaster: std({ map: T.plaster.map, normalMap: T.plaster.normalMap, normalScale: nrm(0.8), roughness: 0.95 }, 1 / 1.5, 'plaster'),
+    rooftiles: std({ map: T.rooftiles.map, normalMap: T.rooftiles.normalMap, roughness: 0.8 }, 1 / 1.2, 'rooftiles'),
+    ballast: std({ map: T.waschbeton.map, normalMap: T.waschbeton.normalMap, roughness: 0.97 }, 1 / 1.5, 'ballast'),
+    fencePicket: std({ map: T.fences.picket, alphaTest: 0.5, side: THREE.DoubleSide, alphaToCoverage: true, roughness: 0.85 }, 1, 'fencePicket'),
+    fenceMesh: std({ map: T.fences.mesh, alphaTest: 0.5, side: THREE.DoubleSide, alphaToCoverage: true, roughness: 0.5, metalness: 0.4 }, 1, 'fenceMesh'),
+    rail: std({ color: 0x8a8580, roughness: 0.35, metalness: 0.85 }, 1, 'rail'),
     // emissive bits whose glow follows the time of day
     lamp: std({ color: 0xd8d8d0, emissive: 0xfff1d6, emissiveIntensity: 0, roughness: 0.3 }, 1, 'lamp'),
     sodium: std({ color: 0xd0c8b8, emissive: 0xffa040, emissiveIntensity: 0, roughness: 0.3 }, 1, 'sodium'),
   };
   M.glass.vertexColors = false;
+  // heavy facade materials are split into spatial chunks so shadows and the view frustum can cull them
+  for (const k of ['facade', 'concrete', 'waschbeton', 'ribbed', 'tiles', 'plaster', 'rooftiles']) M[k].userData.chunk = true;
   M.darkGlass.vertexColors = false;
   return M;
 }

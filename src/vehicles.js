@@ -112,13 +112,11 @@ function buildCar(spec) {
     paint.push(strut(c3[0] - 0.03, c3[1], c2[0] - 0.02, c2[1], 0.07, z, 0.04, white));
     const by = (c1[1] + c0[1]) / 2;
     paint.push(box(0.08, c2[1] - c0[1], 0.04, spec.bPillar, by + 0.02, z, white));
-    // door shut lines
-    trim.push(box(0.012, 0.5, 0.012, spec.bPillar + 0.05, 0.62, z * (W - 0.02) / spec.cabinW, [0.1, 0.1, 0.1]));
   }
   // wheels, hubs, underbody
   for (const wx of wheels) for (const z of [W / 2 - 0.1, -(W / 2 - 0.1)]) {
-    trim.push(cyl(tire, 0.17, wx, tire, z, [0.07, 0.07, 0.07], 'z', 12));
-    trim.push(cyl(tire * 0.58, 0.18, wx, tire, z, [0.55, 0.56, 0.55], 'z', 8));
+    trim.push(cyl(tire, 0.17, wx, tire, z, [0.07, 0.07, 0.07], 'z', 9));
+    trim.push(cyl(tire * 0.58, 0.18, wx, tire, z, [0.55, 0.56, 0.55], 'z', 6));
   }
   trim.push(box(L - 0.5, 0.18, W - 0.16, L / 2, spec.bottom + 0.06, 0, [0.06, 0.06, 0.06]));
   // bumpers
@@ -127,7 +125,7 @@ function buildCar(spec) {
   // lamps and grille
   const lamp = [0.92, 0.92, 0.88];
   if (spec.head === 'round') {
-    for (const z of [0.5, -0.5]) trim.push(cyl(0.085, 0.05, L - 0.01, spec.headY, z, lamp, 'x', 14));
+    for (const z of [0.5, -0.5]) trim.push(cyl(0.085, 0.05, L - 0.01, spec.headY, z, lamp, 'x', 8));
     trim.push(box(0.03, 0.1, 0.62, L + 0.005, 0.5, 0, [0.18, 0.18, 0.18]));
   } else {
     for (const z of [0.55, -0.55]) trim.push(box(0.04, 0.13, 0.26, L - 0.005, spec.headY, z, lamp));
@@ -233,150 +231,168 @@ export class Fleet {
 // -------------------------------------------------------------------------------- traffic
 
 /**
- * Cars on the main road. Each lane is a straight line along x; cars keep a gap, stop at
- * the red light before the crosswalk and for anyone standing in their lane.
+ * Cars following real roads. routes: [{ path: Path, offset, count, vmax, signals: [s,...] }].
+ * Cars keep their distance, stop before red lights and for anyone standing in their lane, and
+ * start over at the beginning of the route when they reach its end (far out in the haze).
  */
 export class Traffic {
-  constructor(fleet, lanes, signal, rng) {
+  constructor(fleet, routes, lights, rng) {
     this.fleet = fleet;
-    this.lanes = lanes; // [{ z, dir, x0, x1 }]
-    this.signal = signal;
+    this.routes = routes;
+    this.lights = lights;
     this.cars = [];
-    for (const lane of lanes) {
-      const n = lane.count;
-      for (let i = 0; i < n; i++) {
-        const type = fleet.randomType();
-        const x = lane.x0 + ((lane.x1 - lane.x0) * (i + rng.next() * 0.5)) / n;
-        const car = fleet.add(type, x, lane.z, lane.dir > 0 ? 0 : Math.PI, { moving: true });
-        car.lane = lane;
-        car.v = 9 + rng.next() * 4;
-        car.vmax = car.v;
+    for (const route of routes) {
+      for (let i = 0; i < route.count; i++) {
+        const car = fleet.add(fleet.randomType(), 0, 0, 0, { moving: true });
+        car.route = route;
+        car.s = (route.path.length * (i + rng.next() * 0.6)) / route.count;
+        car.vmax = route.vmax * (0.85 + rng.next() * 0.25);
+        car.v = car.vmax;
         this.cars.push(car);
+        this.place(car);
       }
     }
   }
 
+  place(car) {
+    const { path, offset } = car.route;
+    const [x, z] = path.point(car.s, offset);
+    const [tx, tz] = path.tangent(car.s);
+    car.x = x; car.z = z;
+    car.ry = Math.atan2(-tz, tx);
+  }
+
   update(dt, player) {
+    const red = this.lights.carsMustStop();
     for (const car of this.cars) {
-      const { lane } = car;
-      const dir = lane.dir;
-      // distance to the nearest obstacle ahead
+      const { route } = car;
+      const L = route.path.length;
       let gap = Infinity;
       for (const o of this.cars) {
-        if (o === car || o.lane !== lane) continue;
-        let d = (o.x - car.x) * dir;
-        if (d < 0) d += lane.x1 - lane.x0;
-        gap = Math.min(gap, d - (o.L + car.L) / 2);
+        if (o === car || o.route !== route) continue;
+        const d = o.s - car.s;
+        if (d > 0) gap = Math.min(gap, d - (o.L + car.L) / 2);
       }
-      const stopX = this.signal.stopLine(dir);
-      if (this.signal.carsMustStop()) {
-        const d = (stopX - car.x) * dir - car.L / 2;
-        if (d > -0.5) gap = Math.min(gap, d);
+      if (red) for (const sl of route.signals) {
+        const d = sl - car.s - car.L / 2;
+        if (d > -0.5 && d < 60) gap = Math.min(gap, d);
       }
-      if (player && Math.abs(player.z - lane.z) < 2.2) {
-        const d = (player.x - car.x) * dir - car.L / 2 - 1.5;
-        if (d > -1) gap = Math.min(gap, d);
+      if (player) {
+        for (let a = 3; a <= 12; a += 3) {
+          const [px, pz] = route.path.point(car.s + a, route.offset);
+          if (Math.hypot(px - player.x, pz - player.z) < 1.8) { gap = Math.min(gap, a - car.L / 2 - 1); break; }
+        }
       }
       const want = gap < 2.5 ? 0 : Math.min(car.vmax, (gap - 2.5) * 0.8);
       if (car.v < want) car.v = Math.min(want, car.v + 1.6 * dt);
       else car.v = Math.max(want, car.v - 6 * dt);
-      car.x += car.v * dir * dt;
-      if (dir > 0 && car.x > lane.x1) car.x -= lane.x1 - lane.x0;
-      if (dir < 0 && car.x < lane.x0) car.x += lane.x1 - lane.x0;
+      car.s += car.v * dt;
+      if (car.s > L) { car.s -= L; car.v = car.vmax * 0.6; }
+      this.place(car);
     }
   }
 }
 
 // ----------------------------------------------------------------------------------- tram
 
-/** Tatra KT4D two-section tram in BVB cream and red, shuttling along the median. */
+/** Tatra KT4D two-section tram in BVB cream and red, articulated so it bends through curves. */
 export class Tram {
-  constructor(M, tex, { tracks, stopX, x0, x1, sign }) {
+  constructor(M, tex, { paths, stops, sign }) {
     this.group = new THREE.Group();
-    const b = new GeoBatch();
-    const cream = [0.93, 0.88, 0.72], red = [0.72, 0.2, 0.1], grey = [0.32, 0.32, 0.32];
-    const secL = 9.4, Wd = 2.18;
-    for (let s = 0; s < 2; s++) {
-      const cx = (s === 0 ? 1 : -1) * (secL / 2 + 0.35);
-      b.box(M.paint, cx, 0.95, 0, secL, 1.1, Wd, { color: red });
-      b.box(M.paint, cx, 2.75, 0, secL, 0.65, Wd, { color: cream });
-      b.box(M.paint, cx, 3.12, 0, secL - 0.2, 0.12, Wd - 0.3, { color: [0.6, 0.6, 0.58] });
-      b.box(M.darkGlass, cx, 1.88, 0, secL - 0.1, 0.84, Wd - 0.06);
-      for (let k = 0; k <= 7; k++) {
-        const px = cx - secL / 2 + 0.1 + k * ((secL - 0.2) / 7);
-        b.box(M.paint, px, 1.88, 0, 0.12, 0.84, Wd + 0.01, { color: cream });
-      }
-      b.box(M.paint, cx, 1.47, 0, secL + 0.01, 0.06, Wd + 0.02, { color: cream });
-      b.box(M.dark, cx, 0.28, 0, secL - 2.0, 0.5, Wd - 0.4);
+    this.secL = 9.4;
+    this.gapL = 0.7;
+    const cream = [0.93, 0.88, 0.72], red = [0.72, 0.2, 0.1];
+    const Wd = 2.18, secL = this.secL;
+    const section = (front) => {
+      const g = new THREE.Group();
+      const b = new GeoBatch();
+      b.box(M.paint, 0, 0.95, 0, secL, 1.1, Wd, { color: red });
+      b.box(M.paint, 0, 2.75, 0, secL, 0.65, Wd, { color: cream });
+      b.box(M.paint, 0, 3.12, 0, secL - 0.2, 0.12, Wd - 0.3, { color: [0.6, 0.6, 0.58] });
+      b.box(M.darkGlass, 0, 1.88, 0, secL - 0.1, 0.84, Wd - 0.06);
+      for (let k = 0; k <= 7; k++) b.box(M.paint, -secL / 2 + 0.1 + k * ((secL - 0.2) / 7), 1.88, 0, 0.12, 0.84, Wd + 0.01, { color: cream });
+      b.box(M.paint, 0, 1.47, 0, secL + 0.01, 0.06, Wd + 0.02, { color: cream });
+      b.box(M.dark, 0, 0.28, 0, secL - 2.0, 0.5, Wd - 0.4);
       for (const bx of [-secL / 2 + 1.6, secL / 2 - 1.6]) {
-        b.box(M.dark, cx + bx, 0.42, 0, 2.2, 0.5, Wd - 0.2);
-        for (const wx of [-0.7, 0.7]) for (const wz of [-0.72, 0.72]) b.place(M.metal, new THREE.CylinderGeometry(0.33, 0.33, 0.12, 12), cx + bx + wx, 0.33, wz, Math.PI / 2, 0, 0, 1, 1, 1);
+        b.box(M.dark, bx, 0.42, 0, 2.2, 0.5, Wd - 0.2);
+        for (const wx of [-0.7, 0.7]) for (const wz of [-0.72, 0.72]) b.place(M.metal, new THREE.CylinderGeometry(0.33, 0.33, 0.12, 10), bx + wx, 0.33, wz, Math.PI / 2, 0, 0, 1, 1, 1);
       }
-      // front/back: windscreen, lights, destination sign
-      const endX = cx + (s === 0 ? secL / 2 : -secL / 2);
-      const out = s === 0 ? 1 : -1;
+      const out = front ? 1 : -1;
+      const endX = (out * secL) / 2;
       b.box(M.darkGlass, endX + out * 0.02, 1.95, 0, 0.06, 0.95, Wd - 0.2);
       b.box(M.paint, endX + out * 0.03, 2.62, 0, 0.06, 0.3, Wd - 0.5, { color: [0.1, 0.1, 0.1] });
       for (const z of [0.75, -0.75]) b.box(M.lamp, endX + out * 0.04, 0.95, z, 0.05, 0.16, 0.22);
       b.box(M.dark, endX + out * 0.08, 0.45, 0, 0.12, 0.18, Wd - 0.1);
-    }
-    b.box(M.dark, 0, 1.7, 0, 0.8, 2.6, Wd - 0.2);
-    // pantograph on the front section
-    const px = secL / 2 + 0.35;
-    b.box(M.metal, px, 3.25, 0, 1.6, 0.12, 1.2);
-    b.place(M.metal, new THREE.BoxGeometry(0.05, 1.6, 0.05), px - 0.35, 4.3, 0, 0, 0, 0.55);
-    b.place(M.metal, new THREE.BoxGeometry(0.05, 1.6, 0.05), px + 0.35, 4.3, 0, 0, 0, -0.55);
-    b.box(M.metal, px, 5.08, 0, 0.12, 0.06, 1.5);
-    this.meshes = b.build(this.group);
-    for (const m of this.meshes) { m.castShadow = true; }
-    // destination signs both ends
-    for (const out of [1, -1]) {
-      const g = new THREE.PlaneGeometry(1.5, 0.26);
-      const uv = g.attributes.uv;
+      // bellows half towards the other section
+      b.box(M.dark, -out * (secL / 2 + this.gapL / 4), 1.7, 0, this.gapL / 2, 2.6, Wd - 0.2);
+      if (front) {
+        b.box(M.metal, 0, 3.25, 0, 1.6, 0.12, 1.2);
+        b.place(M.metal, new THREE.BoxGeometry(0.05, 1.6, 0.05), -0.35, 4.3, 0, 0, 0, 0.55);
+        b.place(M.metal, new THREE.BoxGeometry(0.05, 1.6, 0.05), 0.35, 4.3, 0, 0, 0, -0.55);
+        b.box(M.metal, 0, 5.08, 0, 0.12, 0.06, 1.5);
+      }
+      for (const m of b.build(g)) m.castShadow = true;
+      const sg = new THREE.PlaneGeometry(1.5, 0.26);
+      const uv = sg.attributes.uv;
       for (let i = 0; i < uv.count; i++) uv.setXY(i, sign.u0 + uv.getX(i) * (sign.u1 - sign.u0), sign.v0 + uv.getY(i) * (sign.v1 - sign.v0));
-      const mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ map: tex.signs.texture, transparent: true }));
-      mesh.rotation.y = out > 0 ? Math.PI / 2 : -Math.PI / 2;
-      mesh.position.set(out * (secL + 0.35 + 0.075), 2.62, 0);
-      this.group.add(mesh);
-    }
-    this.tracks = tracks; // [{ z, dir }]
-    this.stopX = stopX;
-    this.x0 = x0; this.x1 = x1;
+      const sm = new THREE.Mesh(sg, new THREE.MeshBasicMaterial({ map: tex.signs.texture, transparent: true }));
+      sm.rotation.y = out > 0 ? Math.PI / 2 : -Math.PI / 2;
+      sm.position.set(endX + out * 0.075, 2.62, 0);
+      g.add(sm);
+      this.group.add(g);
+      return g;
+    };
+    this.front = section(true);
+    this.rear = section(false);
+    this.paths = paths;
+    this.stops = paths.map((p) => stops.map(([x, z]) => p.project(x, z)).filter((q) => q.d < 4.5).map((q) => q.s).sort((a, b) => a - b));
     this.track = 0;
-    this.x = x1 - 120;
-    this.v = 11;
+    const p0 = paths[0];
+    this.s = p0.length * 0.45;
+    this.v = 0;
     this.dwell = 0;
-    this.length = secL * 2 + 0.7;
+    this.nextStop = this.stops[0].find((s) => s > this.s) ?? Infinity;
     this.onBell = null;
+    this.position = new THREE.Vector3();
     this.place();
   }
 
+  placeSection(g, sFront) {
+    const path = this.paths[this.track];
+    const a = path.point(sFront), b = path.point(sFront - this.secL);
+    g.position.set((a[0] + b[0]) / 2, 0.18, (a[1] + b[1]) / 2);
+    g.rotation.y = Math.atan2(-(a[1] - b[1]), a[0] - b[0]);
+  }
+
   place() {
-    const t = this.tracks[this.track];
-    this.group.position.set(this.x, 0.18, t.z);
-    this.group.rotation.y = t.dir > 0 ? 0 : Math.PI;
+    this.placeSection(this.front, this.s);
+    this.placeSection(this.rear, this.s - this.secL - this.gapL);
+    this.position.copy(this.front.position);
   }
 
   update(dt) {
-    const t = this.tracks[this.track];
-    const dir = t.dir;
-    const toStop = (this.stopX - this.x) * dir;
+    const path = this.paths[this.track];
+    const toStop = this.nextStop - this.s;
     if (this.dwell > 0) {
       this.dwell -= dt;
-      if (this.dwell <= 0) { this.v = 0.1; this.passed = true; this.onBell?.(this.group.position); }
-    } else if (!this.passed && toStop > 0 && toStop < 60) {
+      if (this.dwell <= 0) {
+        this.v = 0.1;
+        this.nextStop = this.stops[this.track].find((s) => s > this.s + 1) ?? Infinity;
+        this.onBell?.(this.position);
+      }
+    } else if (toStop < 70) {
       const want = Math.sqrt(Math.max(0, 2 * 1.0 * toStop));
-      this.v = Math.min(this.v, Math.max(0.6, want));
-      if (toStop < 0.4) { this.v = 0; this.dwell = 16; }
+      this.v = Math.min(this.v + 0.9 * dt, Math.max(0.6, want));
+      if (toStop < 0.4) { this.v = 0; this.dwell = 18; }
     } else {
-      this.v = Math.min(11, this.v + 0.9 * dt);
+      this.v = Math.min(12, this.v + 0.9 * dt);
     }
-    this.x += this.v * dir * dt;
-    if ((dir < 0 && this.x < this.x0) || (dir > 0 && this.x > this.x1)) {
-      this.track = 1 - this.track;
-      const nt = this.tracks[this.track];
-      this.x = nt.dir > 0 ? this.x0 : this.x1;
-      this.passed = false;
+    this.s += this.v * dt;
+    if (this.s > path.length) {
+      // switch to the other track and come back
+      this.track = (this.track + 1) % this.paths.length;
+      this.s = this.secL * 2 + 2;
+      this.nextStop = this.stops[this.track].find((s) => s > this.s) ?? Infinity;
     }
     this.place();
   }

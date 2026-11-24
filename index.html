@@ -24,6 +24,8 @@
       #overlay td { padding: 2px 0; vertical-align: top; }
       #overlay td:first-child { color: #f2dfae; width: 44%; }
       #overlay .go { margin-top: 14px; text-align: center; font-weight: 600; color: #b9e29c; }
+      #overlay .osm { margin: 10px 0 0; font-size: 11px; opacity: 0.6; text-align: center; }
+      #overlay .osm a { color: inherit; }
       #crosshair { position: absolute; left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px 0 0 -2px; border-radius: 50%; background: rgba(255, 250, 235, 0.7); display: none; pointer-events: none; }
       body.locked #crosshair { display: block; }
       #toast { position: absolute; left: 50%; top: 24px; transform: translate(-50%, -8px); padding: 8px 16px; background: rgba(25, 25, 27, 0.78); border-radius: 8px; opacity: 0; transition: opacity 0.4s, transform 0.4s; pointer-events: none; text-align: center; }
@@ -41,7 +43,7 @@
     <div id="overlay">
       <h1>MARZAHN 1984</h1>
       <p class="sub">Ein Spaziergang durch ein Ost-Berliner Neubaugebiet</p>
-      <p>WBS 70 slabs in Waschbeton, loggias with geraniums, Trabis in the parking bays, the Tatra tram on the Allee der Kosmonauten and a crane still at work on the next block.</p>
+      <p>The estate around Bruno-Leuschner-Straße in Marzahn, rebuilt from today's map: WBS 70 slabs in Waschbeton with their real footprints and entrances, the old village houses next door, Trabis in the car parks and the Tatra tram on its tracks.</p>
       <table>
         <tr><td>Mouse · WASD</td><td>Look · walk (Shift: hurry)</td></tr>
         <tr><td>T</td><td>Time of day: afternoon, grey morning, dusk, night</td></tr>
@@ -51,6 +53,7 @@
         <tr><td>A / X · B / Y</td><td>Time of day · sound</td></tr>
       </table>
       <div class="go">Click to start · or press ENTER VR</div>
+      <p class="osm">Kartendaten © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>-Mitwirkende (ODbL)</p>
     </div>
     <div id="crosshair"></div>
     <div id="toast"></div>

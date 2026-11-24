@@ -156,7 +156,7 @@ export class Ambience {
     whine.type = 'triangle';
     const wg = ctx.createGain();
     wg.gain.value = 0;
-    const pan = this.panner(tram.group.position, 8, 1.2);
+    const pan = this.panner(tram.position, 8, 1.2);
     src.connect(f).connect(g).connect(pan);
     whine.connect(wg).connect(pan);
     whine.start();
@@ -254,11 +254,11 @@ export class Ambience {
       tv.g.gain.setTargetAtTime(Math.min(1, v / 8) * 0.7, t, 0.3);
       tv.whine.frequency.setTargetAtTime(180 + v * 38, t, 0.2);
       tv.wg.gain.setTargetAtTime(v > 0.5 ? 0.025 : 0, t, 0.3);
-      this.setPos(tv.pan, tv.tram.group.position);
+      this.setPos(tv.pan, tv.tram.position);
       tv.clack += v * dt;
       if (tv.clack > 15) {
         tv.clack = 0;
-        const p = tv.tram.group.position;
+        const p = tv.tram.position;
         this.thump(new THREE.Vector3(p.x - 4, 0.3, p.z), 0.6, 500);
         setTimeout(() => this.thump(new THREE.Vector3(p.x + 4, 0.3, p.z), 0.6, 500), 140);
       }

@@ -26,8 +26,9 @@ function tube(p0, p1, r0, r1, seg = 6) {
   return g;
 }
 
-function makeTree(kind, seed) {
-  const sp = SPECIES[kind];
+function makeTree(kind, seed, lite = false) {
+  const sp = { ...SPECIES[kind] };
+  if (lite) { sp.cards = Math.round(sp.cards * 0.4); sp.branches = 0; sp.card = [sp.card[0] * 1.35, sp.card[1] * 1.35]; }
   const rng = new Rng(seed);
   const H = sp.h[0] + rng.next() * (sp.h[1] - sp.h[0]);
   const wood = [];
@@ -104,14 +105,15 @@ function makeTree(kind, seed) {
 }
 
 export class Vegetation {
-  constructor(M) {
+  constructor(M, { variants = 2 } = {}) {
     this.M = M;
+    this.variants = variants;
     this.trees = { linden: [], maple: [], birch: [], poplar: [], shrub: [] };
     this.tufts = [];
   }
 
-  addTree(kind, x, y, z, rng, scale = 1) {
-    this.trees[kind].push({ x, y, z, ry: rng.next() * Math.PI * 2, s: scale * (0.85 + rng.next() * 0.3) });
+  addTree(kind, x, y, z, rng, scale = 1, lite = false) {
+    this.trees[kind].push({ x, y, z, ry: rng.next() * Math.PI * 2, s: scale * (0.85 + rng.next() * 0.3), lite });
   }
 
   addTuft(x, y, z, rng, s = 1) {
@@ -124,10 +126,12 @@ export class Vegetation {
     for (const [kind, list] of Object.entries(this.trees)) {
       if (!list.length) continue;
       // three variants per species, instances spread across them
-      const nv = kind === 'shrub' ? 1 : 2;
-      const variants = Array.from({ length: nv }, (_, i) => makeTree(kind, 1000 + i * 77 + kind.length * 13));
-      variants.forEach((v, vi) => {
-        const inst = list.filter((_, i) => i % nv === vi);
+      const nv = kind === 'shrub' ? 1 : this.variants;
+      const variants = Array.from({ length: nv }, (_, i) => [makeTree(kind, 1000 + i * 77 + kind.length * 13), i, false]);
+      if (kind !== 'shrub' && list.some((t) => t.lite)) variants.push([makeTree(kind, 999 + kind.length, true), -1, true]);
+      const near = list.filter((t) => !t.lite);
+      variants.forEach(([v, vi, lite]) => {
+        const inst = lite ? list.filter((t) => t.lite) : near.filter((_, i) => i % nv === vi);
         if (!inst.length) return;
         const barkMat = SPECIES[kind].bark === 'birch' ? this.M.birch : this.M.bark;
         const parts = [[v.leaves, this.M.leaves]];

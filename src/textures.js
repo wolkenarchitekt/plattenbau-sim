@@ -1255,23 +1255,6 @@ function farFacade() {
   return { map: canvasTex(c), emissiveMap: canvasTex(e.c) };
 }
 
-function lattice() {
-  const S = 256;
-  const { c, ctx } = makeCanvas(S, S);
-  ctx.strokeStyle = '#fff';
-  ctx.fillStyle = '#fff';
-  ctx.fillRect(0, 0, 14, S);
-  ctx.fillRect(S - 14, 0, 14, S);
-  ctx.fillRect(0, 0, S, 6);
-  ctx.fillRect(0, S - 6, S, 6);
-  ctx.lineWidth = 7;
-  ctx.beginPath();
-  ctx.moveTo(0, 0); ctx.lineTo(S, S);
-  ctx.moveTo(S, 0); ctx.lineTo(0, S);
-  ctx.stroke();
-  return dataTex(c, { srgb: true, repeat: true });
-}
-
 function radial(size, stops) {
   const { c, ctx } = makeCanvas(size, size);
   const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
@@ -1321,6 +1304,104 @@ function streak() {
   return t;
 }
 
+// Scratched render ("Kratzputz") for the old houses (512 px = 1.5 m), light so it can be tinted.
+function plaster() {
+  const S = 512;
+  const { c, ctx } = makeCanvas(S, S);
+  const rng = new Rng(221);
+  const m = fbmField(S, S, 5, 5, 4, 221);
+  const g = fbmField(S, S, 96, 96, 2, 222);
+  const st = fbmField(S, S, 6, 2, 3, 223);
+  const img = ctx.createImageData(S, S);
+  const hf = new Float32Array(S * S);
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const i = y * S + x;
+    const grain = g[i] + (rng.next() - 0.5) * 0.35;
+    let k = (0.86 + 0.14 * m[i]) * (0.92 + 0.12 * grain);
+    k *= 1 - Math.max(0, st[i] - 0.55) * 0.5 * (y / S);
+    img.data[i * 4] = 236 * k; img.data[i * 4 + 1] = 232 * k; img.data[i * 4 + 2] = 224 * k; img.data[i * 4 + 3] = 255;
+    hf[i] = grain;
+  }
+  ctx.putImageData(img, 0, 0);
+  return { map: canvasTex(c), normalMap: normalTex(hf, S, S, 2.2) };
+}
+
+// Plain clay tiles ("Biberschwanz"), rows of rounded tiles; u along the eaves, v up the slope (512 px = 1.2 m).
+function roofTiles() {
+  const S = 512, ROWS = 8, COLS = 7;
+  const { c, ctx } = makeCanvas(S, S);
+  const hc = makeCanvas(S, S);
+  const rng = new Rng(231);
+  ctx.fillStyle = rgb(120, 116, 110);
+  ctx.fillRect(0, 0, S, S);
+  hc.ctx.fillStyle = '#000';
+  hc.ctx.fillRect(0, 0, S, S);
+  const rh = S / ROWS, cw = S / COLS;
+  for (let r = ROWS; r >= -1; r--) {
+    const off = r % 2 ? cw / 2 : 0;
+    for (let k = -1; k <= COLS; k++) {
+      const x = k * cw + off, y = r * rh;
+      const t = 0.8 + rng.next() * 0.3;
+      const draw = (g, fill) => {
+        g.fillStyle = fill;
+        g.beginPath();
+        g.moveTo(x + 2, y - rh * 0.6);
+        g.lineTo(x + cw - 2, y - rh * 0.6);
+        g.lineTo(x + cw - 2, y + rh * 0.55);
+        g.quadraticCurveTo(x + cw / 2, y + rh * 1.05, x + 2, y + rh * 0.55);
+        g.closePath();
+        g.fill();
+      };
+      const grd = ctx.createLinearGradient(0, y - rh * 0.6, 0, y + rh);
+      grd.addColorStop(0, rgb(170 * t, 166 * t, 160 * t));
+      grd.addColorStop(1, rgb(235 * t, 230 * t, 222 * t));
+      draw(ctx, grd);
+      const hg = hc.ctx.createLinearGradient(0, y - rh * 0.6, 0, y + rh);
+      hg.addColorStop(0, rgb(60, 60, 60));
+      hg.addColorStop(1, rgb(230, 230, 230));
+      draw(hc.ctx, hg);
+      if (rng.chance(0.08)) {
+        ctx.fillStyle = rgb(90, 110, 60, 0.5);
+        ctx.beginPath();
+        ctx.arc(x + cw / 2, y + rh * 0.4, 6 + rng.next() * 8, 0, 6.28);
+        ctx.fill();
+      }
+    }
+  }
+  const hf = heightFromCanvas(hc.ctx, S, S);
+  // flip v so the rounded tile ends point down the slope (uv v grows up the roof)
+  return { map: canvasTex(c), normalMap: normalTex(hf, S, S, 3) };
+}
+
+// Fence infills with alpha: wooden pickets and chain-link mesh (one tile = 2 m wide).
+function fences() {
+  const pick = makeCanvas(256, 256);
+  let g = pick.ctx;
+  const rng = new Rng(241);
+  for (let k = 0; k < 14; k++) {
+    const x = k * (256 / 14) + 2, w = 256 / 14 - 7;
+    const t = 0.75 + rng.next() * 0.25;
+    g.fillStyle = rgb(150 * t, 128 * t, 100 * t);
+    g.beginPath();
+    g.moveTo(x, 256); g.lineTo(x, 30); g.lineTo(x + w / 2, 18); g.lineTo(x + w, 30); g.lineTo(x + w, 256);
+    g.fill();
+  }
+  g.fillStyle = rgb(118, 100, 80);
+  g.fillRect(0, 70, 256, 14);
+  g.fillRect(0, 200, 256, 14);
+  const mesh = makeCanvas(256, 256);
+  g = mesh.ctx;
+  g.strokeStyle = rgb(150, 152, 150);
+  g.lineWidth = 2.2;
+  for (let k = -16; k < 32; k++) {
+    g.beginPath(); g.moveTo(k * 16, 256); g.lineTo(k * 16 + 256, 0); g.stroke();
+    g.beginPath(); g.moveTo(k * 16, 0); g.lineTo(k * 16 + 256, 256); g.stroke();
+  }
+  g.fillStyle = rgb(140, 142, 140);
+  g.fillRect(0, 8, 256, 6);
+  return { picket: dataTex(pick.c, { repeat: true }), mesh: dataTex(mesh.c, { repeat: true }) };
+}
+
 // Weathered vertical boards (256 px = 1 m, 8 boards), grain along v.
 function wood() {
   const W = 256, H = 256, N = 8, P = W / N;
@@ -1362,6 +1443,10 @@ class SignAtlas {
   add(name, w, h, draw) {
     if (this.items.has(name)) return this.items.get(name);
     if (this.x + w > this.w) { this.x = 0; this.y += this.rowH + 4; this.rowH = 0; }
+    if (this.y + h > this.h) {
+      console.warn('sign atlas full, reusing a cell for', name);
+      return this.items.values().next().value;
+    }
     const x = this.x, y = this.y;
     this.x += w + 4;
     this.rowH = Math.max(this.rowH, h);
@@ -1422,7 +1507,9 @@ export async function createTextures(onStep = () => {}, { aniso = 8 } = {}) {
     ['Gardinen und Schrankwände', () => { T.lace = lace(); T.plants = plants(); T.rooms = rooms(); T.wallpaper = wallpapers(); }],
     ['Kleinkram', () => {
       T.far = farFacade();
-      T.lattice = lattice();
+      T.plaster = plaster();
+      T.rooftiles = roofTiles();
+      T.fences = fences();
       T.glow = radial(128, [[0, 'rgba(255,255,255,1)'], [0.25, 'rgba(255,255,255,0.5)'], [1, 'rgba(255,255,255,0)']]);
       T.pool = radial(128, [[0, 'rgba(255,255,255,1)'], [0.5, 'rgba(255,255,255,0.35)'], [1, 'rgba(255,255,255,0)']]);
       T.blob = radial(128, [[0, 'rgba(0,0,0,0.85)'], [0.6, 'rgba(0,0,0,0.4)'], [1, 'rgba(0,0,0,0)']]);

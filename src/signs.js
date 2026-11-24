@@ -83,12 +83,6 @@ export class Signs {
       c.fillStyle = '#f6e9c8'; c.textAlign = 'center'; c.textBaseline = 'middle';
       fitText(c, '35 JAHRE DDR  ·  1949 – 1984', w / 2, h / 2 + 3, w - 60, 70, 'bold');
     });
-    A.add('baustelle', 512, 128, (c, w, h) => {
-      c.fillStyle = '#f2efe6'; c.fillRect(0, 0, w, h);
-      c.fillStyle = '#1e1e1e'; c.textAlign = 'center'; c.textBaseline = 'middle';
-      fitText(c, 'VEB Wohnungsbaukombinat Berlin', w / 2, 36, w - 24, 34, 'bold');
-      fitText(c, 'Wohngebiet Marzahn · Baufeld 7', w / 2, 84, w - 24, 30, 'normal');
-    });
     A.add('litfass', 1024, 512, (c, w, h) => {
       c.fillStyle = '#e7e0cc'; c.fillRect(0, 0, w, h);
       const rng = new Rng(9);
@@ -103,25 +97,28 @@ export class Signs {
         c.fillStyle = 'rgba(255,255,255,0.12)'; c.fillRect(x, y + ph * 0.4, pw - 12, 3);
       });
     });
-    for (const s of ['Allee der Kosmonauten', 'Ludwig-Renn-Straße', 'Max-Herrmann-Straße', 'Marchwitzastraße']) {
-      A.add('street:' + s, 512, 96, (c, w, h) => {
-        c.fillStyle = '#f5f3ea'; c.fillRect(0, 0, w, h);
-        c.strokeStyle = '#111'; c.lineWidth = 6; c.strokeRect(5, 5, w - 10, h - 10);
-        c.fillStyle = '#111'; c.textAlign = 'center'; c.textBaseline = 'middle';
-        fitText(c, s, w / 2, h / 2 + 2, w - 36, 52, 'bold');
-      });
-    }
+  }
+
+  /** Street name plate (white, black letters and border), created on demand. */
+  street(s) {
+    return this.atlas.add('street:' + s, 384, 72, (c, w, h) => {
+      c.fillStyle = '#f5f3ea'; c.fillRect(0, 0, w, h);
+      c.strokeStyle = '#111'; c.lineWidth = 5; c.strokeRect(4, 4, w - 8, h - 8);
+      c.fillStyle = '#111'; c.textAlign = 'center'; c.textBaseline = 'middle';
+      fitText(c, s, w / 2, h / 2 + 2, w - 28, 40, 'bold');
+    });
   }
 
   /** House number plates are created on demand. */
   get(name) {
+    if (name.startsWith('street:')) return this.street(name.slice(7));
     if (name.startsWith('nr')) {
       const n = name.slice(2);
-      return this.atlas.add(name, 128, 96, (c, w, h) => {
+      return this.atlas.add(name, 96, 72, (c, w, h) => {
         c.fillStyle = '#1f3f7a'; roundRect(c, 3, 3, w - 6, h - 6, 8); c.fill();
         c.strokeStyle = '#f4f1e8'; c.lineWidth = 4; roundRect(c, 9, 9, w - 18, h - 18, 5); c.stroke();
         c.fillStyle = '#f4f1e8'; c.textAlign = 'center'; c.textBaseline = 'middle';
-        c.font = font(n.length > 2 ? 46 : 58); c.fillText(n, w / 2, h / 2 + 3);
+        c.font = font(n.length > 3 ? 26 : n.length > 2 ? 34 : 44); c.fillText(n, w / 2, h / 2 + 3);
       });
     }
     const r = this.atlas.items.get(name);
@@ -164,30 +161,4 @@ export function pedestrianLensTextures() {
     return t;
   };
   return { stand: make(false), walk: make(true) };
-}
-
-/** Soft-edged strip mask for desire paths (alpha across the width). */
-export function pathAlphaTexture() {
-  const c = document.createElement('canvas');
-  c.width = 64; c.height = 256;
-  const g = c.getContext('2d');
-  const rng = new Rng(3);
-  const grad = g.createLinearGradient(0, 0, 64, 0);
-  grad.addColorStop(0, 'rgba(255,255,255,0)');
-  grad.addColorStop(0.3, 'rgba(255,255,255,0.9)');
-  grad.addColorStop(0.7, 'rgba(255,255,255,0.9)');
-  grad.addColorStop(1, 'rgba(255,255,255,0)');
-  g.fillStyle = grad;
-  g.fillRect(0, 0, 64, 256);
-  g.globalCompositeOperation = 'destination-out';
-  for (let i = 0; i < 160; i++) {
-    g.fillStyle = `rgba(0,0,0,${0.3 + rng.next() * 0.5})`;
-    g.beginPath();
-    const x = rng.chance(0.5) ? rng.next() * 18 : 46 + rng.next() * 18;
-    g.arc(x, rng.next() * 256, 2 + rng.next() * 6, 0, 6.28);
-    g.fill();
-  }
-  const t = new THREE.CanvasTexture(c);
-  t.wrapT = THREE.RepeatWrapping;
-  return t;
 }

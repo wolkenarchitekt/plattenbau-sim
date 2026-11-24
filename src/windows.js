@@ -19,16 +19,24 @@ export const WINDOW_TYPES = {
   cellar: { w: 0.8, h: 0.42, sill: 0, mull: [], transom: 0, room: [2, 2], kind: KIND.CELLAR },
   shop: { w: 3.0, h: 2.6, sill: 0.35, mull: [], transom: 0.5, room: [3.0, 9.0], kind: KIND.SHOP, alu: true, roomH: 3.6 },
   shopdoor: { w: 1.7, h: 2.4, sill: 0.0, mull: [0.5], transom: 0, room: [3.0, 9.0], kind: KIND.SHOP, alu: true, roomH: 3.6, panel: 0.3 },
+  house: { w: 1.0, h: 1.25, sill: 0.9, mull: [0.5], transom: 0.32, room: [3.2, 3.6], kind: KIND.ROOM },
+  hdoor: { w: 1.0, h: 2.1, sill: 0.0, mull: [], transom: 0, room: [2.6, 3.2], kind: KIND.ROOM, panel: 1.05 },
 };
 
 const vertexShader = /* glsl */ `
-attribute float aSeed;
+// One instanced mesh draws every window. The unit quad is scaled by the instance matrix; the
+// window's size, bars and room come in as instance attributes.
+attribute vec4 aSizeSeed; // w, h, seed, kind
+attribute vec4 aShape;    // mullion 1 x, mullion 2 x (m from the left, <0 none), transom from top (<0 none), frame width
+attribute vec4 aRoom;     // room width, depth, floor y (relative to the window centre), height
 attribute vec3 aFrame;
 varying vec3 vLocal;
 varying vec3 vCamLocal;
 varying vec3 vWorld;
 varying vec3 vNormalW;
-flat varying float vSeed;
+flat varying vec4 vSizeSeed;
+flat varying vec4 vShape;
+flat varying vec4 vRoom;
 flat varying vec3 vFrame;
 #include <common>
 #include <fog_pars_vertex>
@@ -41,10 +49,18 @@ void main() {
   mat4 m = modelMatrix * inst;
   vec4 worldPosition = m * vec4(position, 1.0);
   vWorld = worldPosition.xyz;
-  vLocal = position;
-  vCamLocal = (inverse(m) * vec4(cameraPosition, 1.0)).xyz;
-  vNormalW = normalize(mat3(m) * vec3(0.0, 0.0, 1.0));
-  vSeed = aSeed;
+  vec3 C = (m * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+  vec3 U = normalize((m * vec4(1.0, 0.0, 0.0, 0.0)).xyz);
+  vec3 Y = normalize((m * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+  vec3 N = normalize((m * vec4(0.0, 0.0, 1.0, 0.0)).xyz);
+  vec3 rel = worldPosition.xyz - C;
+  vLocal = vec3(dot(rel, U), dot(rel, Y), dot(rel, N));
+  vec3 rc = cameraPosition - C;
+  vCamLocal = vec3(dot(rc, U), dot(rc, Y), dot(rc, N));
+  vNormalW = N;
+  vSizeSeed = aSizeSeed;
+  vShape = aShape;
+  vRoom = aRoom;
   vFrame = aFrame;
   vec4 mvPosition = viewMatrix * worldPosition;
   gl_Position = projectionMatrix * mvPosition;
@@ -59,14 +75,6 @@ uniform sampler2D uRooms;
 uniform sampler2D uWallpaper;
 uniform sampler2D uLace;
 uniform sampler2D uPlants;
-uniform vec3 uRoomMin;
-uniform vec3 uRoomMax;
-uniform vec2 uSize;
-uniform vec2 uMull;
-uniform float uTransom;
-uniform float uFw;
-uniform float uMw;
-uniform int uKind;
 uniform vec3 uSunDir;
 uniform vec3 uSunCol;
 uniform vec3 uAmb;
@@ -81,8 +89,20 @@ varying vec3 vLocal;
 varying vec3 vCamLocal;
 varying vec3 vWorld;
 varying vec3 vNormalW;
-flat varying float vSeed;
+flat varying vec4 vSizeSeed;
+flat varying vec4 vShape;
+flat varying vec4 vRoom;
 flat varying vec3 vFrame;
+
+// per-window description, unpacked at the top of main()
+vec3 uRoomMin;
+vec3 uRoomMax;
+vec2 uSize;
+vec2 uMull;
+float uTransom;
+float uFw;
+float uMw;
+int uKind;
 
 #include <common>
 #include <packing>
@@ -156,7 +176,15 @@ float frameDist(vec2 wp) {
 }
 
 void main() {
-  float s = vSeed;
+  uSize = vSizeSeed.xy;
+  float s = vSizeSeed.z;
+  uKind = int(vSizeSeed.w + 0.5);
+  uMull = vShape.xy;
+  uTransom = vShape.z;
+  uFw = vShape.w;
+  uMw = uFw > 0.06 ? 0.085 : 0.06;
+  uRoomMin = vec3(-vRoom.x * 0.5, vRoom.z, -vRoom.y);
+  uRoomMax = vec3(vRoom.x * 0.5, vRoom.z + vRoom.w, 0.0);
   vec2 wp = vLocal.xy + uSize * 0.5;
   gFoot = max(length(dFdx(vLocal)), length(dFdy(vLocal)));
   gCamDist = max(length(vLocal - vCamLocal), 0.05);
@@ -353,10 +381,10 @@ function frameGeometry(t) {
   pushBox(q, -w / 2 + fw / 2, 0, fz, fw, h - fw * 2, fd, 'fr');
   pushBox(q, w / 2 - fw / 2, 0, fz, fw, h - fw * 2, fd, 'fl');
   const below = t.transom ? h - t.transom : h;
-  if (t.transom) pushBox(q, 0, h / 2 - t.transom, fz, w - fw * 2, 0.07, fd * 0.9, 'ftb');
+  if (t.transom) pushBox(q, 0, h / 2 - t.transom, fz, w - fw * 2, 0.07, fd * 0.9, 'fb');
   for (const m of t.mull) {
     const x = -w / 2 + m * w, top = -h / 2 + below;
-    pushBox(q, x, (-h / 2 + fw + top) / 2, fz, mw, top - (-h / 2 + fw), fd * 0.9, 'flr');
+    pushBox(q, x, (-h / 2 + fw + top) / 2, fz, mw, top - (-h / 2 + fw), fd * 0.9, 'fl');
   }
   if (t.panel) pushBox(q, 0, -h / 2 + fw + t.panel / 2, -0.005, w - fw * 2, t.panel, 0.04, 'ft');
   if (t.kind === KIND.HALL) {
@@ -383,10 +411,10 @@ export class WindowSystem {
    * matrix: world transform of the glass plane centre (local +z = outward normal).
    * reveal: how far the glass sits behind the facade surface.
    */
-  add(type, matrix, seed, frame, { reveal = 0.12, sill = true, streak = true, streakLen = 1.2 } = {}) {
+  add(type, matrix, seed, frame, { reveal = 0.12, sill = true, streak = true, streakLen = 1.2, flat = false } = {}) {
     const t = WINDOW_TYPES[type];
     if (!this.items.has(type)) this.items.set(type, []);
-    this.items.get(type).push({ matrix: matrix.clone(), seed, frame });
+    this.items.get(type).push({ matrix: matrix.clone(), seed, frame, flat });
     if (sill && t.sill > 0.1) {
       const m = new THREE.Matrix4().makeTranslation(0, -t.h / 2 - 0.015, 0.075 + (reveal - 0.12) * 0.5).multiply(
         new THREE.Matrix4().makeScale(t.w + 0.08, 0.03, Math.max(0.2, reveal + 0.09)),
@@ -406,64 +434,59 @@ export class WindowSystem {
     const frameMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.55, metalness: 0.0 });
     const sillMat = new THREE.MeshStandardMaterial({ color: 0x9c9c98, roughness: 0.4, metalness: 0.55 });
     const meshes = [];
-    const glassMats = [];
+    // frames: one instanced mesh per window type, only for windows set into real openings
     for (const [type, list] of this.items) {
-      const t = WINDOW_TYPES[type];
-      const { fw, mw } = frameMetrics(t);
-      const n = list.length;
-      // frames
-      const fg = frameGeometry(t);
-      const fm = new THREE.InstancedMesh(fg, frameMat, n);
-      // glass
-      const gg = new THREE.PlaneGeometry(t.w, t.h);
-      const seeds = new Float32Array(n);
-      const frames = new Float32Array(n * 3);
-      const col = new THREE.Color();
-      list.forEach((it, i) => {
-        fm.setMatrixAt(i, it.matrix);
-        col.copy(it.frame);
-        fm.setColorAt(i, col);
-        seeds[i] = it.seed;
-        frames[i * 3] = col.r; frames[i * 3 + 1] = col.g; frames[i * 3 + 2] = col.b;
-      });
-      gg.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seeds, 1));
-      gg.setAttribute('aFrame', new THREE.InstancedBufferAttribute(frames, 3));
-      const floorY = -(t.sill + t.h / 2);
-      const uniforms = THREE.UniformsUtils.merge([THREE.UniformsLib.lights, THREE.UniformsLib.fog, {
-        uRoomMin: { value: new THREE.Vector3(-t.room[0] / 2, floorY, -t.room[1]) },
-        uRoomMax: { value: new THREE.Vector3(t.room[0] / 2, floorY + (t.roomH ?? 2.62), 0) },
-        uSize: { value: new THREE.Vector2(t.w, t.h) },
-        uMull: { value: new THREE.Vector2(t.mull[0] != null ? t.mull[0] * t.w : -1, t.mull[1] != null ? t.mull[1] * t.w : -1) },
-        uTransom: { value: t.transom || -1 },
-        uFw: { value: fw },
-        uMw: { value: mw },
-        uKind: { value: t.kind },
-      }]);
-      uniforms.uRooms = { value: tex.rooms };
-      uniforms.uWallpaper = { value: tex.wallpaper };
-      uniforms.uLace = { value: tex.lace };
-      uniforms.uPlants = { value: tex.plants };
-      for (const k of ['uSunDir', 'uSunCol', 'uAmb', 'uZenith', 'uHorizon', 'uGroundCol', 'uNight', 'uLit', 'uTime']) uniforms[k] = env[k];
-      const gm = new THREE.ShaderMaterial({ uniforms, vertexShader, fragmentShader, lights: true, fog: true });
-      glassMats.push(gm);
-      const glass = new THREE.InstancedMesh(gg, gm, n);
-      list.forEach((it, i) => glass.setMatrixAt(i, it.matrix));
-      glass.receiveShadow = true;
+      const framed = list.filter((it) => !it.flat);
+      if (!framed.length) continue;
+      const fm = new THREE.InstancedMesh(frameGeometry(WINDOW_TYPES[type]), frameMat, framed.length);
+      framed.forEach((it, i) => { fm.setMatrixAt(i, it.matrix); fm.setColorAt(i, it.frame); });
       fm.receiveShadow = true;
       fm.castShadow = false;
-      for (const m of [fm, glass]) {
-        m.instanceMatrix.needsUpdate = true;
-        m.computeBoundingSphere();
-        m.matrixAutoUpdate = false;
-        scene.add(m);
-        meshes.push(m);
-      }
+      fm.computeBoundingSphere();
+      scene.add(fm);
+      meshes.push(fm);
     }
+    // glass: a single instanced mesh for every window in the estate
+    const all = [];
+    for (const [type, list] of this.items) for (const it of list) all.push([WINDOW_TYPES[type], it]);
+    const n = all.length;
+    const gg = new THREE.PlaneGeometry(1, 1);
+    const sizeSeed = new Float32Array(n * 4), shape = new Float32Array(n * 4), room = new Float32Array(n * 4), frames = new Float32Array(n * 3);
+    const glass = new THREE.InstancedMesh(gg, null, n);
+    const sc = new THREE.Matrix4();
+    all.forEach(([t, it], i) => {
+      const { fw } = frameMetrics(t);
+      sizeSeed.set([t.w, t.h, it.seed, t.kind], i * 4);
+      shape.set([t.mull[0] != null ? t.mull[0] * t.w : -1, t.mull[1] != null ? t.mull[1] * t.w : -1, t.transom || -1, fw], i * 4);
+      room.set([t.room[0], t.room[1], -(t.sill + t.h / 2), t.roomH ?? 2.62], i * 4);
+      frames.set([it.frame.r, it.frame.g, it.frame.b], i * 3);
+      glass.setMatrixAt(i, sc.makeScale(t.w, t.h, 1).premultiply(it.matrix));
+    });
+    gg.setAttribute('aSizeSeed', new THREE.InstancedBufferAttribute(sizeSeed, 4));
+    gg.setAttribute('aShape', new THREE.InstancedBufferAttribute(shape, 4));
+    gg.setAttribute('aRoom', new THREE.InstancedBufferAttribute(room, 4));
+    gg.setAttribute('aFrame', new THREE.InstancedBufferAttribute(frames, 3));
+    const uniforms = THREE.UniformsUtils.merge([THREE.UniformsLib.lights, THREE.UniformsLib.fog]);
+    uniforms.uRooms = { value: tex.rooms };
+    uniforms.uWallpaper = { value: tex.wallpaper };
+    uniforms.uLace = { value: tex.lace };
+    uniforms.uPlants = { value: tex.plants };
+    for (const k of ['uSunDir', 'uSunCol', 'uAmb', 'uZenith', 'uHorizon', 'uGroundCol', 'uNight', 'uLit', 'uTime']) uniforms[k] = env[k];
+    glass.material = new THREE.ShaderMaterial({ uniforms, vertexShader, fragmentShader, lights: true, fog: true });
+    glass.receiveShadow = true;
+    glass.computeBoundingSphere();
+    scene.add(glass);
+    meshes.push(glass);
+    this.glassMats = [glass.material];
     if (this.sills.length) {
-      const sm = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), sillMat, this.sills.length);
+      const sillGeo = new THREE.BufferGeometry();
+      sillGeo.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, 0.5, -0.5, 0.5, 0.5, -0.5, 0.5, 0.5, 0.5, -0.5, 0.5, 0.5, -0.5, -0.5, 0.5, 0.5, -0.5, 0.5, 0.5, 0.5, 0.5, -0.5, 0.5, 0.5], 3));
+      sillGeo.setAttribute('normal', new THREE.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1], 3));
+      sillGeo.setIndex([0, 3, 2, 0, 2, 1, 4, 5, 6, 4, 6, 7]);
+      const sm = new THREE.InstancedMesh(sillGeo, sillMat, this.sills.length);
       this.sills.forEach((m, i) => sm.setMatrixAt(i, m));
       sm.receiveShadow = true;
-      sm.castShadow = true;
+      sm.castShadow = false;
       sm.computeBoundingSphere();
       scene.add(sm);
       meshes.push(sm);
@@ -480,7 +503,6 @@ export class WindowSystem {
       scene.add(st);
       meshes.push(st);
     }
-    this.glassMats = glassMats;
     return meshes;
   }
 }
