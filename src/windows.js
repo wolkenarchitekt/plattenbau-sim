@@ -474,6 +474,9 @@ export class WindowSystem {
     for (const k of ['uSunDir', 'uSunCol', 'uAmb', 'uZenith', 'uHorizon', 'uGroundCol', 'uNight', 'uLit', 'uTime']) uniforms[k] = env[k];
     glass.material = new THREE.ShaderMaterial({ uniforms, vertexShader, fragmentShader, lights: true, fog: true });
     glass.receiveShadow = true;
+    // the facade has real openings, so without this the sun shines through every window and
+    // a slab's shadow on the ground comes out striped
+    glass.castShadow = true;
     glass.computeBoundingSphere();
     scene.add(glass);
     meshes.push(glass);
