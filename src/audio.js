@@ -38,6 +38,7 @@ export class Ambience {
     const wind = this.loop(this.white);
     const wf = ctx.createBiquadFilter();
     wf.type = 'bandpass'; wf.frequency.value = 380; wf.Q.value = 0.4;
+    this.windFilter = wf;
     this.windGain = ctx.createGain();
     this.windGain.gain.value = 0.05;
     wind.connect(wf).connect(this.windGain).connect(this.master);
@@ -218,7 +219,7 @@ export class Ambience {
    * listener: camera (world matrix); day: 0..1 daylight for birds and beating;
    * carpetPos: where the carpet rack stands.
    */
-  update(dt, listener, { day, wind = 1, carpetPos }) {
+  update(dt, listener, { day, wind = 1, leaves = 1, carpetPos }) {
     if (!this.ctx || this.ctx.state !== 'running') return;
     const ctx = this.ctx;
     this.t += dt;
@@ -237,7 +238,8 @@ export class Ambience {
     // wind gusts, louder high up and in the open
     const gust = 0.04 + 0.03 * (Math.sin(this.t * 0.31) * 0.5 + 0.5) * (Math.sin(this.t * 0.07 + 1) * 0.5 + 0.5);
     this.windGain.gain.setTargetAtTime(gust * wind, t, 0.5);
-    this.leafGain.gain.setTargetAtTime(gust * 0.22 * wind, t, 0.5);
+    this.windFilter.frequency.setTargetAtTime(380 + (wind - 1) * 260, t, 0.4); // air rushing past when flying
+    this.leafGain.gain.setTargetAtTime(gust * 0.22 * leaves, t, 0.5);
     this.humGain.gain.setTargetAtTime(0.12 + 0.08 * day, t, 1);
 
     for (const e of this.engines) {

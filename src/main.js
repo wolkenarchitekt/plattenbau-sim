@@ -151,7 +151,7 @@ async function boot() {
   const fpsEl = document.getElementById('fps');
   const showFps = params.has('fps');
   let frames = 0, fpsT = 0, t = 0;
-  const _v = new THREE.Vector3(), _db = new THREE.Vector2();
+  const _v = new THREE.Vector3(), _dir = new THREE.Vector3(), _db = new THREE.Vector2();
   let readyFrames = 0;
   renderer.setAnimationLoop((time) => {
     timer.update(time);
@@ -163,12 +163,18 @@ async function boot() {
     world.update(dt, t, feet);
     const viewCam = renderer.xr.isPresenting ? renderer.xr.getCamera() : camera;
     viewCam.getWorldPosition(_v);
-    atmosphere.update(dt, _v);
+    viewCam.getWorldDirection(_dir);
+    atmosphere.setShadowReach(player.altitude);
+    atmosphere.update(dt, _v, _dir, player.altitude);
     const s = atmosphere.state;
     renderer.getDrawingBufferSize(_db);
-    world.setLights(s.lamps, s.night, s.fog, _db.y / 2);
+    world.setLights(s.lamps, s.night, s.fog, _db.y / 2, player.altitude);
     if (player.moved > 0.72) { player.moved = 0; if (player.speed > 0.4) audio.step(); }
-    audio.update(dt, viewCam, { day: 1 - s.night, carpetPos: world.carpetPos });
+    const alt = player.altitude;
+    audio.update(dt, viewCam, {
+      day: 1 - s.night, carpetPos: world.carpetPos,
+      wind: 1 + Math.min(2.6, alt / 30 + player.airSpeed / 12), leaves: Math.max(0.1, 1 - alt / 25),
+    });
     renderer.render(scene, camera);
     frames++;
     fpsT += dt;

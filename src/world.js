@@ -917,12 +917,12 @@ export function buildWorld({ scene, T, M, env, quality, onProgress = () => {} })
       tram?.update(dt);
       skyline.update(dt, t);
     },
-    setLights(lamps, night, fogColor, uScale) {
+    setLights(lamps, night, fogColor, uScale, alt = 0) {
       for (const p of pools) p.material.opacity = lamps;
       glows.uniforms.uOpacity.value = lamps;
       glows.uniforms.uScale.value = uScale;
       farMat.emissiveIntensity = night * 1.1;
-      skyline.setAtmosphere(fogColor, night, uScale);
+      skyline.setAtmosphere(fogColor, night, uScale, alt);
     },
   };
 }

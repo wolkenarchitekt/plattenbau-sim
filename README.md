@@ -101,8 +101,9 @@ internet access the first time.
 Flying keeps the walls: you can't pass through a building, only over it. Sink onto a roof and
 you land on it. Switch flying off there and you walk around the roof between the machine rooms,
 and its edge stops you. Switch it off in mid-air and you glide down to whatever is below. You
-can fly up to 160 m high and 430 m (330 m on the Quest) from the start. On a phone, the
-Fliegen button switches flying on and off, and the view direction steers the height.
+can fly up to 160 m high and 430 m (330 m on the Quest) from the start. Higher up the shadows
+reach further and the far skyline fades into the haze. On a phone, the Fliegen button
+switches flying on and off, and the view direction steers the height.
 
 ## URL parameters
 

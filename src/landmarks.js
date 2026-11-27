@@ -195,9 +195,11 @@ export class Skyline {
   }
 
   /** Haze the far silhouettes towards the fog colour. */
-  setAtmosphere(fogColor, night, uScale) {
+  /** alt: viewer height. From up high you look through more haze, so the skyline fades. */
+  setAtmosphere(fogColor, night, uScale, alt = 0) {
+    const haze = 0.36 - night * 0.12 + Math.min(1, Math.max(0, alt - 10) / 130) * 0.4;
     for (const m of this.mats) {
-      m.color.copy(m.userData.base).multiplyScalar(0.62 - night * 0.5).lerp(fogColor, 0.36 - night * 0.12);
+      m.color.copy(m.userData.base).multiplyScalar(0.62 - night * 0.5).lerp(fogColor, haze);
     }
     this.night = night;
     this.lights.uniforms.uOpacity.value = 0.25 + night;

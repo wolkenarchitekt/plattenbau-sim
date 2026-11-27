@@ -50,5 +50,14 @@ export function createMaterials(T) {
   // heavy facade materials are split into spatial chunks so shadows and the view frustum can cull them
   for (const k of ['facade', 'concrete', 'waschbeton', 'ribbed', 'tiles', 'plaster', 'rooftiles']) M[k].userData.chunk = true;
   M.darkGlass.vertexColors = false;
+  // grass: blend in a second, larger and rotated sample of the texture, or its 5 m repeat
+  // shows as a grid when you look down on it from the air
+  M.grass.onBeforeCompile = (sh) => {
+    sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', `
+      vec4 sampledDiffuseColor = texture2D( map, vMapUv );
+      vec2 uv2 = mat2( 0.866, 0.5, -0.5, 0.866 ) * vMapUv * 0.23 + vec2( 0.37, 0.61 );
+      sampledDiffuseColor.rgb = mix( sampledDiffuseColor.rgb, texture2D( map, uv2 ).rgb, 0.42 );
+      diffuseColor *= sampledDiffuseColor;`);
+  };
   return M;
 }

@@ -112,6 +112,8 @@ const dirFrom = (elev, az) => {
   return new THREE.Vector3(Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e)).normalize();
 };
 
+const SHADOW_STEPS = [1, 1.6, 2.4, 3.4];
+
 /** Resolves a preset into linear colours and vectors that can be blended. */
 function resolve(p) {
   const c = (h) => new THREE.Color(h);
@@ -183,6 +185,9 @@ export class Atmosphere {
     this.sun.shadow.normalBias = 0.06;
     this.sun.shadow.radius = 2;
     this.shadowExt = ext;
+    this.shadowBase = ext;
+    this.shadowLevel = 0;
+    this.shadowMaxLevel = quality.low ? 2 : 3;
     scene.add(this.sun, this.sun.target);
 
     scene.fog = new THREE.FogExp2(0xcccccc, 0.003);
@@ -247,8 +252,30 @@ export class Atmosphere {
     this.envDirty = false;
   }
 
-  /** Call every frame with the viewer position (shadow box and sky dome follow it). */
-  update(dt, viewPos) {
+  /**
+   * Higher up you see further, so the shadow box grows in a few steps (a continuous change
+   * would make the shadows swim). alt: metres above the ground.
+   */
+  setShadowReach(alt) {
+    const up = [18, 50, 100];
+    let L = this.shadowLevel;
+    while (L < this.shadowMaxLevel && alt > up[L]) L++;
+    while (L > 0 && alt < up[L - 1] - 6) L--;
+    if (L === this.shadowLevel) return;
+    this.shadowLevel = L;
+    const k = SHADOW_STEPS[L], ext = this.shadowBase * k, sh = this.sun.shadow;
+    this.shadowExt = ext;
+    Object.assign(sh.camera, { left: -ext, right: ext, top: ext, bottom: -ext });
+    sh.camera.updateProjectionMatrix();
+    sh.normalBias = 0.06 * k;
+    sh.bias = -0.0004 * k;
+  }
+
+  /**
+   * Call every frame with the viewer position (shadow box and sky dome follow it), the view
+   * direction and the height above ground (from up high, the box moves ahead of the viewer).
+   */
+  update(dt, viewPos, viewDir = null, alt = 0) {
     let changed = false;
     if (this.t < 1) {
       this.t = Math.min(1, this.t + dt / 2.5);
@@ -267,6 +294,11 @@ export class Atmosphere {
     const dir = this.cur.sunDir.y > 0.05 ? this.cur.sunDir : new THREE.Vector3(0.3, 1, 0.2).normalize();
     const texel = (this.shadowExt * 2) / sun.shadow.mapSize.x;
     const center = new THREE.Vector3(viewPos.x, 0, viewPos.z);
+    if (viewDir && alt > 5) {
+      const h = Math.hypot(viewDir.x, viewDir.z);
+      const ahead = this.shadowExt * 0.55 * Math.min(1, (alt - 5) / 40);
+      if (h > 0.05) center.x += (viewDir.x / h) * ahead, center.z += (viewDir.z / h) * ahead;
+    }
     const lightRot = new THREE.Matrix4().lookAt(new THREE.Vector3(), dir.clone().negate(), new THREE.Vector3(0, 1, 0));
     const inv = lightRot.clone().invert();
     center.applyMatrix4(inv);
