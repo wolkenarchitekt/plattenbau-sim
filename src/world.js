@@ -148,6 +148,7 @@ export function buildWorld({ scene, T, M, env, quality, onProgress = () => {} })
   const windows = new WindowSystem(T, env);
   const signs = new Signs(T.signs);
   const colliders = [];
+  const solids = []; // roofs: { poly, y, at?(x, z) }
   const ground = [];
   const details = { entranceLamps: [], lightPools: [], streetLamps: [], flowerBoxes: [], laundry: [], awnings: [], antennas: [], footprints: [] };
   const occ = new Occupancy(R_TREES + 20, 1);
@@ -165,7 +166,7 @@ export function buildWorld({ scene, T, M, env, quality, onProgress = () => {} })
   }
   const signQuad = (cell, c, ry, w, h) => signAt(cell, c, V(Math.cos(ry), 0, -Math.sin(ry)), V(Math.sin(ry), 0, Math.cos(ry)), w, h);
   const sign = (side, name, u, v, w, h, d) => signAt(signs.get(name), side.p(u, v, d), side.U, side.N, w, h);
-  const ctx = { batch, M, windows, details, colliders, ground, signs, sign, signQuad };
+  const ctx = { batch, M, windows, details, colliders, solids, ground, signs, sign, signQuad };
   const dist0 = (pts) => Math.min(...pts.map(([x, z]) => Math.hypot(x, z)));
 
   // ------------------------------------------------------------------------ map data
@@ -906,8 +907,8 @@ export function buildWorld({ scene, T, M, env, quality, onProgress = () => {} })
   }
 
   return {
-    colliders, groundHeight, signal: lights, traffic, fleet, tram, skyline, farMat, glows, pools, windows,
-    walkRadius: R_WALK, spawn: spawnPoint(), carpetPos: carpetPos ?? V(0, 1.4, 0),
+    colliders, solids, groundHeight, signal: lights, traffic, fleet, tram, skyline, farMat, glows, pools, windows,
+    walkRadius: R_WALK, flyRadius: R_TREES + 30, flyCeiling: 160, spawn: spawnPoint(), carpetPos: carpetPos ?? V(0, 1.4, 0),
     info: { drawCalls: staticMeshes.length + windowMeshes.length },
     update(dt, t, player) {
       lights.update(dt);

@@ -73,14 +73,25 @@ async function boot() {
     const muted = audio.toggle();
     showToast(muted ? 'Ton aus' : 'Ton an', 'M / B-Taste');
   };
-  const player = new Player({ renderer, camera, rig, scene, world, dom: renderer.domElement, onCycle: cycle, onToggleAudio: toggleAudio });
+  const flyBtn = document.getElementById('flybtn');
+  const onFly = (on) => {
+    document.body.classList.toggle('flying', on);
+    flyBtn.textContent = on ? 'Landen' : 'Fliegen';
+    if (renderer.xr.isPresenting) return;
+    if (on) showToast('Fliegen', matchMedia('(pointer: coarse)').matches ? 'Blickrichtung steuert die Höhe' : 'Leertaste / C: steigen · sinken · Mausrad: Tempo · F: landen');
+    else showToast('Landen', 'F: wieder abheben');
+  };
+  const onFlySpeed = (k) => showToast('Fluggeschwindigkeit', `×${k < 1 ? k.toFixed(2) : k.toFixed(1)}`);
+  const player = new Player({ renderer, camera, rig, scene, world, dom: renderer.domElement, onCycle: cycle, onToggleAudio: toggleAudio, onFly, onFlySpeed });
   atmosphere.listeners.push((p) => showToast(p.name, p.sub));
 
   const sp = world.spawn;
   const pos = params.has('pos') ? params.get('pos').split(',').map(Number) : [sp.x, sp.z];
-  player.spawn(pos[0], pos[1], Number(params.get('yaw') ?? sp.yaw), Number(params.get('pitch') ?? 6));
+  const alt = params.has('fly') ? Number(params.get('fly') || 30) : 0;
+  player.spawn(pos[0], pos[1], Number(params.get('yaw') ?? sp.yaw), Number(params.get('pitch') ?? (alt ? -20 : 6)), alt);
   atmosphere.setPreset(Number(params.get('tod') ?? 0), true);
-  window.__setView = (x, z, yaw, pitch) => player.spawn(x, z, yaw, pitch);
+  window.__setView = (x, z, yaw, pitch, alt = 0) => player.spawn(x, z, yaw, pitch, alt);
+  window.__player = player;
   window.__tod = (i) => atmosphere.setPreset(i, true);
   window.__renderer = renderer;
   window.__scene = scene;
@@ -120,7 +131,8 @@ async function boot() {
   renderer.domElement.addEventListener('click', () => {
     if (!player.locked && !renderer.xr.isPresenting && !matchMedia('(pointer: coarse)').matches && document.body.classList.contains('ready')) renderer.domElement.requestPointerLock();
   });
-  document.getElementById('todbtn').addEventListener('click', (e) => { e.stopPropagation(); cycle(); });
+  document.getElementById('todbtn').addEventListener('click', (e) => { e.stopPropagation(); e.currentTarget.blur(); cycle(); });
+  flyBtn.addEventListener('click', (e) => { e.stopPropagation(); e.currentTarget.blur(); player.toggleFly(); });
 
   function resize() {
     if (renderer.xr.isPresenting) return;

@@ -163,6 +163,14 @@ function edgesOf(poly) {
   return out;
 }
 
+/** A box standing on a roof (machine room): walls you bump into, a top you can stand on. */
+function solidBox(ctx, x, z, w, d, ry, y) {
+  const c = Math.cos(ry), s = Math.sin(ry);
+  const poly = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => [x + (a * w / 2) * c + (b * d / 2) * s, z - (a * w / 2) * s + (b * d / 2) * c]);
+  for (let i = 0; i < 4; i++) ctx.colliders.push({ seg: [...poly[i], ...poly[(i + 1) % 4]], top: y });
+  ctx.solids?.push({ poly, y });
+}
+
 /**
  * spec: { poly, levels, entrances: [{x, z, nr}], palette, seed, flat, use: 'residential'|'school'|'generic',
  *         roadDist(x, z) -> metres to the nearest road }
@@ -438,7 +446,8 @@ export function buildSlab(ctx, spec) {
     }
     // roof edge coping
     sideBox(side, M.metal, -0.06, L + 0.06, top + 0.88, top + 0.97, -0.06, 0.32, { skip: 'i', cast: false });
-    ctx.colliders.push({ seg: [ed.a[0], ed.a[1], ed.b[0], ed.b[1]] });
+    // top: up to where the wall blocks; a metre above the roof so you can't walk off it
+    ctx.colliders.push({ seg: [ed.a[0], ed.a[1], ed.b[0], ed.b[1]], top: top + 1.75 });
   }
 
   // ------------------------------------------------------------------ roof
@@ -461,12 +470,14 @@ export function buildSlab(ctx, spec) {
   for (const p of stairs) {
     if (!pointInPolygon(p.x, p.z, poly)) continue;
     const ry = Math.atan2(-rect.dirZ, rect.dirX);
-    if (floors >= 9) {
+    const big = floors >= 9;
+    if (big) {
       batch.box(M.concrete, p.x, roofY + 1.4, p.z, 3.4, 2.8, 5.2, { ry: ry + Math.PI / 2, color: mul(pal.panel, 0.9) });
       batch.box(M.metal, p.x, roofY + 2.85, p.z, 3.6, 0.1, 5.4, { ry: ry + Math.PI / 2 });
     } else {
       batch.box(M.concrete, p.x, roofY + 1.0, p.z, 2.6, 2.0, 3.0, { ry: ry + Math.PI / 2, color: mul(pal.panel, 0.9) });
     }
+    solidBox(ctx, p.x, p.z, big ? 3.4 : 2.6, big ? 5.2 : 3.0, ry + Math.PI / 2, roofY + (big ? 2.9 : 2.0));
   }
   const area = Math.abs(polygonArea(poly));
   const nAnt = Math.min(40, Math.round(area / 90));
@@ -478,6 +489,7 @@ export function buildSlab(ctx, spec) {
     if (k % 3 === 0 && !flat) batch.box(M.concrete, x, roofY + 0.45, z, 0.5, 0.9, 0.5, { color: mul(pal.panel, 0.8) });
     k++;
   }
+  ctx.solids?.push({ poly, y: roofY });
   details.footprints.push(poly);
   batch.noCast = false;
   return { top, edges };

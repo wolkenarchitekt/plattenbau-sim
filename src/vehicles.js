@@ -277,7 +277,7 @@ export class Traffic {
         const d = sl - car.s - car.L / 2;
         if (d > -0.5 && d < 60) gap = Math.min(gap, d);
       }
-      if (player) {
+      if (player && player.y < 2.5) { // only someone on the street, not flying over it
         for (let a = 3; a <= 12; a += 3) {
           const [px, pz] = route.path.point(car.s + a, route.offset);
           if (Math.hypot(px - player.x, pz - player.z) < 1.8) { gap = Math.min(gap, a - car.L / 2 - 1); break; }

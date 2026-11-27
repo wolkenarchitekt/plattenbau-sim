@@ -85,12 +85,24 @@ internet access the first time.
 | Input                  | Action                                          |
 | ---------------------- | ----------------------------------------------- |
 | Mouse / WASD           | Look / walk (Shift: hurry)                      |
+| F or the button        | Fly / land                                      |
+| Space / C (or E / Q)   | Flying: climb / sink; W flies where you look    |
+| Mouse wheel            | Flying: speed ×0.25 … ×4                        |
 | T or the button        | Next time of day                                |
 | M                      | Sound on/off                                    |
-| Left stick (Quest)     | Walk (grip or stick click: hurry)               |
-| Right stick            | Snap turn 30°                                   |
+| Left stick (Quest)     | Walk; flying: fly where you look (grip or stick click: faster) |
+| Right stick            | Snap turn 30°; flying: up / down climbs and sinks |
+| Right stick click      | Fly / land                                      |
 | A / X                  | Next time of day                                |
 | B / Y                  | Sound on/off                                    |
+
+### Flying
+
+Flying keeps the walls: you can't pass through a building, only over it. Sink onto a roof and
+you land on it. Switch flying off there and you walk around the roof between the machine rooms,
+and its edge stops you. Switch it off in mid-air and you glide down to whatever is below. You
+can fly up to 160 m high and 430 m (330 m on the Quest) from the start. On a phone, the
+Fliegen button switches flying on and off, and the view direction steers the height.
 
 ## URL parameters
 
@@ -98,6 +110,7 @@ internet access the first time.
 | -------------------- | -------------------------------------------------------------- |
 | `tod=0..3`           | Start at afternoon, grey morning, dusk or night                |
 | `pos=x,z&yaw=&pitch=`| Start position (metres) and view direction (degrees)           |
+| `fly=40`             | Start flying, this many metres above the ground                |
 | `quality=low/high`   | Force the Quest profile (2k shadows, fewer tufts) or full quality |
 | `fps`                | Frame rate, draw calls and triangles in the corner             |
 
@@ -120,7 +133,7 @@ The Quest browser gets the low profile automatically.
 | `vehicles.js`     | Car models from extruded side profiles, traffic and the articulated tram on paths |
 | `landmarks.js`    | Far blocks from OSM footprints, Fernsehturm, chimneys and smoke              |
 | `sky.js`          | Sky dome, time-of-day presets, sun shadows that follow you, PMREM lighting   |
-| `player.js`       | Desktop, touch and XR locomotion with wall collisions and kerb/step following |
+| `player.js`       | Desktop, touch and XR walking and flying; collisions with wall heights, roofs you can stand on |
 | `audio.js`        | Wind, city hum, sparrows, two-stroke engines, tram, carpet beating, footsteps |
 
 Detail falls off with distance from the start point. Buildings within about 230 m (160 m on

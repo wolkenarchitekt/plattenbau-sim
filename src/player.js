@@ -1,21 +1,23 @@
 import * as THREE from 'three';
 import { XRControllerModelFactory } from 'three/addons/webxr/XRControllerModelFactory.js';
 import { clamp } from './util.js';
+import { pointInPolygon } from './geo.js';
 
 const EYE = 1.65;
 const RADIUS = 0.28;
 const BOUND = 420;
+const STEP = 0.45; // highest ledge you step up onto
+const LOW_TOP = 2.6; // height of colliders that don't say (fences, posts, parked cars, trunks)
+// flying: metres per second, and how quickly the velocity follows the controls
+const FLY = { speed: 9, fast: 32, xrSpeed: 6, xrFast: 20, accel: 2.6 };
 
-/** Uniform grid over the colliders so collision queries stay cheap. */
-class ColliderGrid {
-  constructor(list, cell = 8) {
+/** Uniform grid over things with a bounding box so queries stay cheap. */
+class Grid {
+  constructor(list, boxOf, cell = 8) {
     this.cell = cell;
     this.map = new Map();
     for (const c of list) {
-      let x0, x1, z0, z1;
-      if (c.seg) { const [ax, az, bx, bz] = c.seg; x0 = Math.min(ax, bx); x1 = Math.max(ax, bx); z0 = Math.min(az, bz); z1 = Math.max(az, bz); }
-      else if (c.r != null) { x0 = c.x - c.r; x1 = c.x + c.r; z0 = c.z - c.r; z1 = c.z + c.r; }
-      else { x0 = c.x0; x1 = c.x1; z0 = c.z0; z1 = c.z1; }
+      const [x0, z0, x1, z1] = boxOf(c);
       for (let gx = Math.floor(x0 / cell); gx <= Math.floor(x1 / cell); gx++) {
         for (let gz = Math.floor(z0 / cell); gz <= Math.floor(z1 / cell); gz++) {
           const k = gx * 73856093 ^ gz * 19349663;
@@ -25,6 +27,11 @@ class ColliderGrid {
       }
     }
   }
+  /** Everything in the cell under the point. */
+  at(x, z) {
+    return this.map.get(Math.floor(x / this.cell) * 73856093 ^ Math.floor(z / this.cell) * 19349663) ?? [];
+  }
+  /** Everything in the 3×3 cells around the point. */
   near(x, z) {
     const gx = Math.floor(x / this.cell), gz = Math.floor(z / this.cell);
     const out = new Set();
@@ -36,13 +43,30 @@ class ColliderGrid {
   }
 }
 
+function colliderBox(c) {
+  if (c.seg) { const [ax, az, bx, bz] = c.seg; return [Math.min(ax, bx), Math.min(az, bz), Math.max(ax, bx), Math.max(az, bz)]; }
+  if (c.r != null) return [c.x - c.r, c.z - c.r, c.x + c.r, c.z + c.r];
+  return [c.x0, c.z0, c.x1, c.z1];
+}
+
+function polyBox(s) {
+  let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+  for (const [x, z] of s.poly) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z); }
+  Object.assign(s, { x0, z0, x1, z1 });
+  return [x0, z0, x1, z1];
+}
+
+const _fwd = new THREE.Vector3(), _right = new THREE.Vector3(), _want = new THREE.Vector3(), _head = new THREE.Vector3();
+const _up = new THREE.Vector3(0, 1, 0);
+
 export class Player {
-  constructor({ renderer, camera, rig, scene, world, dom, onCycle, onToggleAudio }) {
+  constructor({ renderer, camera, rig, scene, world, dom, onCycle, onToggleAudio, onFly, onFlySpeed }) {
     this.renderer = renderer;
     this.camera = camera;
     this.rig = rig;
     this.world = world;
-    this.grid = new ColliderGrid(world.colliders);
+    this.grid = new Grid(world.colliders, colliderBox);
+    this.roofs = new Grid(world.solids ?? [], polyBox, 16);
     this.yaw = 0;
     this.pitch = 0;
     this.keys = new Set();
@@ -51,9 +75,16 @@ export class Player {
     this.moved = 0; // metres walked, for footsteps
     this.onCycle = onCycle;
     this.onToggleAudio = onToggleAudio;
+    this.onFly = onFly;
+    this.onFlySpeed = onFlySpeed;
     this.touch = { move: null, look: null, mx: 0, my: 0 };
-    this.groundY = 0;
-    this.speed = 0;
+    this.groundY = 0; // feet height: on the ground, on a roof, or in the air when flying
+    this.speed = 0; // walking speed (head bob, footsteps)
+    this.flying = false;
+    this.flyScale = 1; // mouse wheel
+    this.vel = new THREE.Vector3(); // flying velocity
+    this.airSpeed = 0;
+    this.altitude = 0; // feet above the ground below (roofs count as height)
 
     dom.addEventListener('mousemove', (e) => {
       if (!this.locked) return;
@@ -61,12 +92,20 @@ export class Player {
       this.pitch = clamp(this.pitch - e.movementY * 0.0022, -1.45, 1.45);
     });
     window.addEventListener('keydown', (e) => {
+      if (e.code === 'Space') e.preventDefault(); // don't press a focused button
       this.keys.add(e.code);
+      if (e.repeat) return;
       if (e.code === 'KeyT') this.onCycle?.();
       if (e.code === 'KeyM') this.onToggleAudio?.();
+      if (e.code === 'KeyF') this.toggleFly();
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
     window.addEventListener('blur', () => this.keys.clear());
+    dom.addEventListener('wheel', (e) => {
+      if (!this.flying) return;
+      this.flyScale = clamp(this.flyScale * (e.deltaY < 0 ? 1.25 : 0.8), 0.25, 4);
+      this.onFlySpeed?.(this.flyScale);
+    }, { passive: true });
     document.addEventListener('pointerlockchange', () => {
       this.locked = document.pointerLockElement === dom;
       document.body.classList.toggle('locked', this.locked);
@@ -121,25 +160,47 @@ export class Player {
     this.snapReady = true;
   }
 
-  spawn(x, z, yawDeg = 0, pitchDeg = 0) {
-    this.rig.position.set(x, this.world.groundHeight(x, z), z);
+  spawn(x, z, yawDeg = 0, pitchDeg = 0, alt = 0) {
+    const g = this.world.groundHeight(x, z);
+    this.rig.position.set(x, g + Math.max(0, alt), z);
     this.groundY = this.rig.position.y;
     this.yaw = THREE.MathUtils.degToRad(yawDeg);
     this.pitch = THREE.MathUtils.degToRad(pitchDeg);
     this.rig.rotation.set(0, 0, 0);
+    this.altitude = Math.max(0, alt);
+    if (alt > 0 !== this.flying) this.toggleFly();
+    this.vel.set(0, 0, 0);
     this.applyDesktopView();
+  }
+
+  /** Take off from wherever you stand, or glide back down to the roof or street below. */
+  toggleFly() {
+    this.flying = !this.flying;
+    this.vel.set(0, 0, 0);
+    this.speed = 0;
+    if (this.flying && this.altitude < 0.5) this.vel.y = 2.5; // a little lift-off
+    for (const c of this.controllers) c.gamepad?.hapticActuators?.[0]?.pulse?.(0.5, 60);
+    this.onFly?.(this.flying);
   }
 
   applyDesktopView() {
     this.rig.rotation.y = this.yaw;
     this.camera.rotation.set(this.pitch, 0, 0, 'YXZ');
-    this.camera.position.set(0, EYE + Math.sin(this.bob) * 0.022 * Math.min(1, this.speed / 1.4), 0);
+    const bob = this.flying ? 0 : Math.sin(this.bob) * 0.022 * Math.min(1, this.speed / 1.4);
+    this.camera.position.set(0, EYE + bob, 0);
   }
 
-  collide(x, z) {
+  /**
+   * Push a point out of walls and posts. feetY: colliders that end below the feet (plus a
+   * step) are ignored, so you fly over them. from: where the move started, so the boundary
+   * only stops you going further out.
+   */
+  collide(x, z, feetY = 0, from = null) {
     const near = this.grid.near(x, z);
+    const reach = feetY + STEP;
     for (let it = 0; it < 3; it++) {
       for (const c of near) {
+        if ((c.top ?? LOW_TOP) <= reach) continue;
         if (c.seg) {
           // walls: push out of the segment along its normal
           const [ax, az, bx, bz] = c.seg;
@@ -158,16 +219,37 @@ export class Player {
         }
       }
     }
-    const r = Math.hypot(x, z), bound = this.world.walkRadius ?? BOUND;
+    let bound = (this.flying ? this.world.flyRadius : this.world.walkRadius) ?? BOUND;
+    if (from) bound = Math.max(bound, Math.hypot(from[0], from[1])); // landed further out: may walk back in
+    const r = Math.hypot(x, z);
     if (r > bound) { x *= bound / r; z *= bound / r; }
     return [x, z];
   }
 
-  /** Smoothly follow the ground (kerbs, steps) under the given point. */
+  /** Highest surface under the point that you can stand on from feetY: street, kerb or roof. */
+  floorAt(x, z, feetY) {
+    let y = this.world.groundHeight(x, z);
+    const reach = feetY + STEP;
+    for (const s of this.roofs.at(x, z)) {
+      if (x < s.x0 || x > s.x1 || z < s.z0 || z > s.z1) continue;
+      const ry = s.at ? s.at(x, z) : s.y;
+      if (ry > y && ry <= reach && pointInPolygon(x, z, s.poly)) y = ry;
+    }
+    return y;
+  }
+
+  /** Follow the floor (kerbs, steps); after flying, glide down to it. */
   followGround(x, z, dt) {
-    const target = this.world.groundHeight(x, z);
-    const k = target > this.groundY ? 14 : 9;
-    this.groundY += (target - this.groundY) * Math.min(1, dt * k);
+    const target = this.floorAt(x, z, this.groundY);
+    if (target > this.groundY) this.groundY += (target - this.groundY) * Math.min(1, dt * 14);
+    else {
+      // glide: at most 18 m/s, easing into the landing
+      const drop = this.groundY - target;
+      const k = 2.2 + 6.8 * clamp(1 - (drop - 0.5) / 3, 0, 1);
+      const v = clamp(drop * k, drop > 0.05 ? 1.2 : 0, 18);
+      this.groundY -= Math.min(drop, v * dt);
+    }
+    this.altitude = this.groundY - this.world.groundHeight(x, z);
     return this.groundY;
   }
 
@@ -195,32 +277,72 @@ export class Player {
     if (k.has('KeyD') || k.has('ArrowRight')) fx += 1;
     fx += this.touch.mx;
     fz += this.touch.my;
-    const len = Math.hypot(fx, fz);
     const run = k.has('ShiftLeft') || k.has('ShiftRight');
-    const target = len > 0.05 ? (run ? 4.2 : 1.5) : 0;
-    this.speed += (target - this.speed) * Math.min(1, dt * 6);
-    if (len > 1) { fx /= len; fz /= len; }
     const c = Math.cos(this.yaw), s = Math.sin(this.yaw);
-    const dx = (fx * c + fz * s) * this.speed * dt, dz = (-fx * s + fz * c) * this.speed * dt;
     const p = this.rig.position;
-    const [nx, nz] = this.collide(p.x + dx, p.z + dz);
-    const moved = Math.hypot(nx - p.x, nz - p.z);
-    this.moved += moved;
-    this.bob += moved * 4.2;
-    p.x = nx; p.z = nz;
-    p.y = this.followGround(nx, nz, dt);
+
+    if (this.flying) {
+      // forward follows the view, so looking down and pressing W dives
+      const cp = Math.cos(this.pitch);
+      _fwd.set(-s * cp, Math.sin(this.pitch), -c * cp);
+      _right.set(c, 0, -s);
+      let up = 0;
+      if (k.has('Space') || k.has('KeyE')) up += 1;
+      if (k.has('KeyC') || k.has('KeyQ')) up -= 1;
+      _want.set(0, 0, 0).addScaledVector(_fwd, -fz).addScaledVector(_right, fx).addScaledVector(_up, up);
+      if (_want.lengthSq() > 1) _want.normalize();
+      _want.multiplyScalar((run ? FLY.fast : FLY.speed) * this.flyScale);
+      this.fly(dt, p, p.x, p.z);
+    } else {
+      const len = Math.hypot(fx, fz);
+      const target = len > 0.05 ? (run ? 4.2 : 1.5) : 0;
+      this.speed += (target - this.speed) * Math.min(1, dt * 6);
+      if (len > 1) { fx /= len; fz /= len; }
+      const dx = (fx * c + fz * s) * this.speed * dt, dz = (-fx * s + fz * c) * this.speed * dt;
+      const [nx, nz] = this.collide(p.x + dx, p.z + dz, this.groundY, [p.x, p.z]);
+      const moved = Math.hypot(nx - p.x, nz - p.z);
+      if (this.groundY - this.floorAt(nx, nz, this.groundY) < 0.3) { this.moved += moved; this.bob += moved * 4.2; }
+      p.x = nx; p.z = nz;
+      p.y = this.followGround(nx, nz, dt);
+      this.airSpeed = 0;
+    }
     this.applyDesktopView();
+  }
+
+  /**
+   * One flying step towards the velocity in _want. (hx, hz) is where the body is (the head
+   * in VR); the rig moves by the same amount.
+   */
+  fly(dt, rigPos, hx, hz) {
+    const brake = _want.lengthSq() < this.vel.lengthSq();
+    this.vel.lerp(_want, Math.min(1, dt * (brake ? FLY.accel * 1.6 : FLY.accel)));
+    const y0 = this.groundY;
+    let y = y0 + this.vel.y * dt;
+    // short substeps, or a fast flier would pass through a wall between two frames
+    const dx = this.vel.x * dt, dz = this.vel.z * dt;
+    const n = Math.min(48, Math.ceil(Math.hypot(dx, dz) / (RADIUS * 0.7)));
+    let nx = hx, nz = hz;
+    for (let i = 0; i < n; i++) [nx, nz] = this.collide(nx + dx / n, nz + dz / n, Math.min(y0, y), [hx, hz]);
+    const floor = this.floorAt(nx, nz, Math.max(y0, y));
+    if (y < floor) { y = floor; this.vel.y = Math.max(0, this.vel.y); }
+    const ceil = this.world.flyCeiling ?? 160;
+    if (y > ceil) { y = ceil; this.vel.y = Math.min(0, this.vel.y); }
+    this.airSpeed = Math.hypot(nx - hx, y - y0, nz - hz) / Math.max(dt, 1e-4);
+    rigPos.x += nx - hx;
+    rigPos.z += nz - hz;
+    this.groundY = y;
+    rigPos.y = y;
+    this.altitude = y - this.world.groundHeight(nx, nz);
   }
 
   updateXR(dt) {
     const xrCam = this.renderer.xr.getCamera();
-    const head = new THREE.Vector3().setFromMatrixPosition(xrCam.matrixWorld);
-    const fwd = new THREE.Vector3();
-    xrCam.getWorldDirection(fwd);
-    fwd.y = 0;
-    fwd.normalize();
+    const head = _head.setFromMatrixPosition(xrCam.matrixWorld);
+    const gaze = new THREE.Vector3();
+    xrCam.getWorldDirection(gaze);
+    const fwd = new THREE.Vector3(gaze.x, 0, gaze.z).normalize();
     const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
-    let moveX = 0, moveY = 0, turn = 0, run = false;
+    let moveX = 0, moveY = 0, turn = 0, rise = 0, run = false;
     for (const c of this.controllers) {
       const gp = c.gamepad;
       if (!gp) continue;
@@ -232,38 +354,55 @@ export class Player {
         run = pressed[1] || pressed[3];
       } else {
         turn = ax;
+        rise = -ay;
+        if (pressed[1]) run = true;
+        if (edge(3)) this.toggleFly(); // right stick click
       }
       if (edge(4)) this.onCycle?.();
       if (edge(5)) this.onToggleAudio?.();
       c.prev = pressed;
     }
     const mag = Math.hypot(moveX, moveY);
+    const gain = mag > 0.15 ? Math.min(1, (mag - 0.15) / 0.75) : 0;
     let moved = 0;
-    if (mag > 0.15) {
-      const sp = (run ? 3.2 : 1.6) * Math.min(1, (mag - 0.15) / 0.75);
-      const d = new THREE.Vector3().addScaledVector(fwd, -moveY / mag).addScaledVector(right, moveX / mag).multiplyScalar(sp * dt);
-      const [nx, nz] = this.collide(head.x + d.x, head.z + d.z);
-      this.rig.position.x += nx - head.x;
-      this.rig.position.z += nz - head.z;
-      moved = Math.hypot(nx - head.x, nz - head.z);
+    if (this.flying) {
+      // left stick flies where you look, right stick up/down climbs and sinks
+      _want.set(0, 0, 0);
+      if (gain > 0) _want.addScaledVector(gaze, (-moveY / mag) * gain).addScaledVector(right, (moveX / mag) * gain);
+      if (Math.abs(rise) > 0.2) _want.y += Math.sign(rise) * Math.min(1, (Math.abs(rise) - 0.2) / 0.7);
+      if (_want.lengthSq() > 1) _want.normalize();
+      _want.multiplyScalar(run ? FLY.xrFast : FLY.xrSpeed);
+      this.fly(dt, this.rig.position, head.x, head.z);
+      this.speed = 0;
     } else {
-      // keep people from walking through walls in room scale
-      const [nx, nz] = this.collide(head.x, head.z);
-      this.rig.position.x += nx - head.x;
-      this.rig.position.z += nz - head.z;
+      if (gain > 0) {
+        const sp = (run ? 3.2 : 1.6) * gain;
+        const d = new THREE.Vector3().addScaledVector(fwd, -moveY / mag).addScaledVector(right, moveX / mag).multiplyScalar(sp * dt);
+        const [nx, nz] = this.collide(head.x + d.x, head.z + d.z, this.groundY, [head.x, head.z]);
+        this.rig.position.x += nx - head.x;
+        this.rig.position.z += nz - head.z;
+        moved = Math.hypot(nx - head.x, nz - head.z);
+      } else {
+        // keep people from walking through walls in room scale
+        const [nx, nz] = this.collide(head.x, head.z, this.groundY, [head.x, head.z]);
+        this.rig.position.x += nx - head.x;
+        this.rig.position.z += nz - head.z;
+      }
+      this.moved += moved;
+      this.speed = moved / Math.max(dt, 1e-4);
+      this.airSpeed = 0;
+      this.rig.position.y = this.followGround(head.x, head.z, dt);
     }
-    this.moved += moved;
-    this.speed = moved / Math.max(dt, 1e-4);
     if (Math.abs(turn) > 0.7) {
       if (this.snapReady) {
         const a = -Math.sign(turn) * (Math.PI / 6);
-        const pivot = head.clone();
-        this.rig.position.sub(pivot).applyAxisAngle(new THREE.Vector3(0, 1, 0), a).add(pivot);
+        const pivot = new THREE.Vector3().setFromMatrixPosition(xrCam.matrixWorld);
+        pivot.y = this.rig.position.y;
+        this.rig.position.sub(pivot).applyAxisAngle(_up, a).add(pivot);
         this.rig.rotation.y += a;
         this.snapReady = false;
       }
     } else if (Math.abs(turn) < 0.3) this.snapReady = true;
-    this.rig.position.y = this.followGround(head.x, head.z, dt);
   }
 
   /** Called when entering VR: keep the desktop yaw, let the headset own the camera. */

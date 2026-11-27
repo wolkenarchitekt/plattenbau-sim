@@ -35,11 +35,20 @@ function rectFrame(poly) {
 
 function wallSide(w) { return Side.fromEdge(w.a, w.b, w.nrm); }
 
-function segColliders(ctx, corners) {
+function segColliders(ctx, corners, top) {
   for (let i = 0; i < corners.length; i++) {
     const a = corners[i], b = corners[(i + 1) % corners.length];
-    ctx.colliders.push({ seg: [a[0], a[1], b[0], b[1]] });
+    ctx.colliders.push({ seg: [a[0], a[1], b[0], b[1]], top });
   }
+}
+
+/**
+ * Register a roof you can land on when flying. Walls block up to a metre above the roof
+ * (`rail`), so whoever stands on it doesn't walk off the edge.
+ */
+function solid(ctx, F, y, at, rail = 1) {
+  for (const w of F.walls) ctx.colliders.push({ seg: [w.a[0], w.a[1], w.b[0], w.b[1]], top: y + rail });
+  ctx.solids?.push({ poly: F.corners, y, at });
 }
 
 /**
@@ -95,7 +104,6 @@ export function buildHouse(ctx, spec) {
         details.entranceLamps.push(side.p(doorU + 0.75, 2.35, -0.1));
       }
     }
-    ctx.colliders.push({ seg: [w.a[0], w.a[1], w.b[0], w.b[1]] });
   }
 
   // ------------------------------------------------------------------ roof
@@ -108,6 +116,7 @@ export function buildHouse(ctx, spec) {
   if (roofType === 'flat') {
     batch.quad(M.roof, P(-L - 0.1, -W - 0.1, H + 0.12), P(L + 0.1, -W - 0.1, H + 0.12), P(L + 0.1, W + 0.1, H + 0.12), P(-L - 0.1, W + 0.1, H + 0.12), UP, [0, 0, 1, 0, 1, 1, 0, 1], [0.9, 0.9, 0.9]);
     for (const w of F.walls) kit.sideBox(wallSide(w), M.metal, -0.1, w.len + 0.1, H, H + 0.14, -0.1, 0.2, { skip: 'i', cast: true });
+    solid(ctx, F, H + 0.12);
   } else {
     const pitch = THREE.MathUtils.degToRad(spec.pitch ?? 40);
     const ridge = H + W * Math.tan(pitch);
@@ -143,6 +152,15 @@ export function buildHouse(ctx, spec) {
     // chimney
     const cx = (rng.next() - 0.5) * L;
     batch.box(M.tiles, r.cx + ux * cx + vx * 0.4, ridge - 0.2, r.cz + uz * cx + vz * 0.4, 0.5, 1.6, 0.5, { color: [0.62, 0.3, 0.22], ry: Math.atan2(-uz, ux) });
+    // roof surface height under a point: the two slopes, cut by the hip ends
+    const tp = Math.tan(pitch), hipSlope = (ridge - eave) / (hip + o);
+    solid(ctx, F, ridge, (x, z) => {
+      const dx = x - r.cx, dz = z - r.cz;
+      const a = Math.abs(dx * ux + dz * uz), b = Math.abs(dx * vx + dz * vz);
+      let y = H + (W - b) * tp;
+      if (hip) y = Math.min(y, eave + (L + o - a) * hipSlope);
+      return Math.max(H, y);
+    });
   }
   details.footprints.push(F.corners);
   batch.noCast = false;
@@ -173,8 +191,8 @@ export function buildGarage(ctx, spec) {
         kit.sideBox(side, M.ribbed, k * bw + 0.25, (k + 1) * bw - 0.25, 0, 2.05, -0.03, 0, { tint: col, skip: 'ib' });
       }
     }
-    ctx.colliders.push({ seg: [w.a[0], w.a[1], w.b[0], w.b[1]] });
   }
+  solid(ctx, F, H + 0.12);
   const { ux, uz, vx, vz } = F;
   const P = (a, b, y) => V(r.cx + ux * a + vx * b, y, r.cz + uz * a + vz * b);
   const L = r.len / 2 + 0.15, W = r.wid / 2 + 0.15;
@@ -197,11 +215,13 @@ export function buildShed(ctx, spec) {
       batch.box(M.wood, x, H / 2, z, 0.12, H, 0.12, { color: [0.5, 0.4, 0.3] });
     }
     batch.box(M.metal, r.cx, H + 0.05, r.cz, r.len + 0.3, 0.1, r.wid + 0.3, { ry });
+    ctx.solids?.push({ poly: F.corners, y: H + 0.1 }); // a roof on posts: walk under it or land on it
     return;
   }
   batch.box(M.wood, r.cx, H / 2, r.cz, r.len, H, r.wid, { ry, color: spec.tint ?? [0.62, 0.55, 0.46] });
   batch.box(M.roof, r.cx, H + 0.05, r.cz, r.len + 0.3, 0.1, r.wid + 0.3, { ry });
-  segColliders(ctx, F.corners);
+  segColliders(ctx, F.corners, H + 1.1);
+  ctx.solids?.push({ poly: F.corners, y: H + 0.1 });
 }
 
 /** Single-storey shop: tiled walls, a glass front facing the street or car park, sign on the fascia. */
@@ -254,8 +274,8 @@ export function buildShop(ctx, spec) {
       const n = Math.max(1, Math.round(L / 3));
       for (let k = 0; k < n; k++) kit.panel(side, M.facade, (k * L) / n, -0.2, L / n, H + 0.2, [], { tile: k % 4, tint: [0.92, 0.9, 0.84] });
     }
-    ctx.colliders.push({ seg: [w.a[0], w.a[1], w.b[0], w.b[1]] });
   }
+  solid(ctx, F, H + 0.05);
   const { ux, uz, vx, vz } = F;
   const P = (a, b, y) => V(r.cx + ux * a + vx * b, y, r.cz + uz * a + vz * b);
   const L = r.len / 2, W = r.wid / 2;

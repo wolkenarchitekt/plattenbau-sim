@@ -32,9 +32,12 @@
       #toast.show { opacity: 1; transform: translate(-50%, 0); }
       #toast b { display: block; font-size: 16px; color: #f2dfae; }
       #toast span { font-size: 12px; opacity: 0.8; }
-      #todbtn { position: absolute; right: 12px; top: 12px; padding: 8px 12px; border-radius: 8px; border: 1px solid rgba(240, 225, 190, 0.3); background: rgba(30, 30, 32, 0.7); color: #eee8dc; font: inherit; cursor: pointer; display: none; }
-      body.ready #todbtn { display: block; }
-      body.in-xr #todbtn { display: none; }
+      #buttons { position: absolute; right: 12px; top: 12px; display: none; gap: 8px; }
+      #buttons button { padding: 8px 12px; border-radius: 8px; border: 1px solid rgba(240, 225, 190, 0.3); background: rgba(30, 30, 32, 0.7); color: #eee8dc; font: inherit; cursor: pointer; }
+      body.flying #flybtn { border-color: rgba(185, 226, 156, 0.7); color: #b9e29c; }
+      body.ready #buttons { display: flex; }
+      body.in-xr #buttons { display: none; }
+      @media (max-width: 640px) { #toast { top: 64px; } }
       #fps { position: absolute; left: 10px; bottom: 8px; font: 12px ui-monospace, monospace; opacity: 0.6; pointer-events: none; }
     </style>
   </head>
@@ -46,10 +49,11 @@
       <p>The estate around Bruno-Leuschner-Straße in Marzahn, rebuilt from today's map: WBS 70 slabs in Waschbeton with their real footprints and entrances, the old village houses next door, Trabis in the car parks and the Tatra tram on its tracks.</p>
       <table>
         <tr><td>Mouse · WASD</td><td>Look · walk (Shift: hurry)</td></tr>
+        <tr><td>F</td><td>Fly · land (Space / C: up / down, wheel: speed)</td></tr>
         <tr><td>T</td><td>Time of day: afternoon, grey morning, dusk, night</td></tr>
         <tr><td>M</td><td>Sound on/off</td></tr>
         <tr><td>Quest: left stick</td><td>Walk (grip: hurry)</td></tr>
-        <tr><td>Right stick</td><td>Snap turn</td></tr>
+        <tr><td>Right stick</td><td>Snap turn · press: fly, then up / down to climb or sink</td></tr>
         <tr><td>A / X · B / Y</td><td>Time of day · sound</td></tr>
       </table>
       <div class="go">Click to start · or press ENTER VR</div>
@@ -57,7 +61,7 @@
     </div>
     <div id="crosshair"></div>
     <div id="toast"></div>
-    <button id="todbtn">Tageszeit</button>
+    <div id="buttons"><button id="flybtn">Fliegen</button><button id="todbtn">Tageszeit</button></div>
     <div id="fps"></div>
     <script type="module" src="/src/main.js"></script>
   </body>
