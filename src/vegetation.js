@@ -28,7 +28,8 @@ function tube(p0, p1, r0, r1, seg = 6) {
 
 function makeTree(kind, seed, lite = false) {
   const sp = { ...SPECIES[kind] };
-  if (lite) { sp.cards = Math.round(sp.cards * 0.4); sp.branches = 0; sp.card = [sp.card[0] * 1.35, sp.card[1] * 1.35]; }
+  // the distant model has no branches and fewer, bigger cards spread through the whole crown
+  if (lite) { sp.cards = Math.round(sp.cards * 0.5); sp.branches = 0; sp.card = [sp.card[0] * 1.5, sp.card[1] * 1.5]; }
   const rng = new Rng(seed);
   const H = sp.h[0] + rng.next() * (sp.h[1] - sp.h[0]);
   const wood = [];
@@ -61,7 +62,8 @@ function makeTree(kind, seed, lite = false) {
   const center = sp.shrub ? new THREE.Vector3(0, H * 0.5, 0) : new THREE.Vector3(trunkTop.x, H - crownH * 0.9, trunkTop.z);
   for (let k = 0; k < sp.cards; k++) {
     let p;
-    if (tips.length && rng.chance(0.55)) {
+    // cluster around branch tips; without branches that would pile everything on the trunk top
+    if (tips.length > 1 && rng.chance(0.55)) {
       const tp = rng.pick(tips);
       p = tp.clone().add(new THREE.Vector3((rng.next() - 0.5) * 1.6, (rng.next() - 0.5) * 1.4, (rng.next() - 0.5) * 1.6));
     } else {
