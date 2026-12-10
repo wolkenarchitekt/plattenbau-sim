@@ -46,6 +46,12 @@ export function createMaterials(T) {
     lamp: std({ color: 0xd8d8d0, emissive: 0xfff1d6, emissiveIntensity: 0, roughness: 0.3 }, 1, 'lamp'),
     sodium: std({ color: 0xd0c8b8, emissive: 0xffa040, emissiveIntensity: 0, roughness: 0.3 }, 1, 'sodium'),
   };
+  // painted gables, one material per painting
+  M.murals = {};
+  for (const [k, t] of Object.entries(T.murals)) {
+    M.murals[k] = std({ map: t.map, normalMap: t.normalMap, normalScale: nrm(0.8), roughness: 0.92 }, 1, `mural-${k}`);
+    M.murals[k].userData.chunk = true;
+  }
   M.glass.vertexColors = false;
   // heavy facade materials are split into spatial chunks so shadows and the view frustum can cull them
   for (const k of ['facade', 'concrete', 'waschbeton', 'ribbed', 'tiles', 'plaster', 'rooftiles']) M[k].userData.chunk = true;

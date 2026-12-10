@@ -30,6 +30,14 @@ const PALETTES = [
 ];
 const SCHOOL = { panel: [0.95, 0.93, 0.88], accent: [0.8, 0.8, 0.78], tile: [0.75, 0.42, 0.28], plinth: [0.66, 0.64, 0.61], stair: 'facade', gable: 'stripe', parapet: 'ribbed', frame: 0xd9d4c6 };
 
+// Painted gables: a point inside the building (map metres), the way the gable faces (x east,
+// z south) and the painting (textures.js). Two of the three identical 11-storey slabs at
+// Oppermannstraße have abstract paintings on their west gables; the southern one is plain.
+const MURALS = [
+  { at: [22, -35], facing: [-1, 0], design: 'chain' }, // middle slab
+  { at: [51, -88], facing: [-1, 0], design: 'emblem' }, // northern slab
+];
+
 // Street names as they were in 1984, where OSM has no old_name for them.
 const NAMES_1984 = { 'Landsberger Allee': 'Leninallee' };
 
@@ -316,7 +324,9 @@ export function buildWorld({ scene, T, M, env, quality, onProgress = () => {} })
     if ((lv ?? 0) >= 4 || ['apartments', 'dormitory'].includes(t) && (lv ?? 0) >= 3) {
       const key = b.st ?? `${Math.floor(c[0] / 150)},${Math.floor(c[1] / 150)}`;
       const palette = PALETTES[hashStr(key) % PALETTES.length];
-      const res = buildSlab(ctx, { poly, levels: lv ?? 5, entrances: near, palette, seed, flat, roadDist, use: ['apartments', 'dormitory', 'residential', 'yes'].includes(t) ? 'residential' : 'generic' });
+      const m = MURALS.find(({ at }) => pointInPolygon(at[0], at[1], poly));
+      const mural = m && { mat: M.murals[m.design], facing: m.facing };
+      const res = buildSlab(ctx, { poly, levels: lv ?? 5, entrances: near, palette, seed, flat, roadDist, mural, use: ['apartments', 'dormitory', 'residential', 'yes'].includes(t) ? 'residential' : 'generic' });
       built.push({ poly, res, d, flat });
       continue;
     }

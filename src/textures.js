@@ -1428,6 +1428,139 @@ function wood() {
   return canvasTex(c);
 }
 
+// ------------------------------------------------------------------------------ gable murals
+// The abstract paintings on the west gables of two of the three identical 11-storey slabs at
+// Oppermannstraße, traced from aerial views: bars of turquoise or light blue and aubergine,
+// thin black double lines and grey dashes, on the middle slab also mauve blocks and two
+// bird-like marks, all on a pale gable. The shapes are in pixels of the traced views. Each
+// design puts an anchor pixel at a point on the wall (metres from the bottom left of the
+// painted area, above the plinth). The views look down at the gables, so a traced pixel is
+// taller on the wall than it is wide.
+
+const MURAL = { bays: 4, floors: 11, w: 11.4, h: 30.8 };
+const TRACE = [0.028, 0.035]; // metres per traced pixel, across and up
+const INK = [26, 24, 32], DASH = [112, 112, 118];
+
+/** Mirror [colour, x0, x1, y0, y1] rectangles about the vertical line x = cx. */
+const mirrorX = (cx, rects) => rects.map(([k, x0, x1, y0, y1]) => [k, 2 * cx - x1, 2 * cx - x0, y0, y1]);
+
+// right half of the north emblem; the left half is its mirror image
+const EMBLEM_HALF = [
+  ['blue', 216, 259, 99, 218], ['blue', 216, 259, 259, 373],
+  ['dark', 253, 291, 131, 185], ['dark', 253, 291, 292, 344],
+  ['dark', 301, 335, 160, 184], ['dark', 301, 335, 292, 316],
+  ['blue', 297, 327, 194, 283],
+  ['ink', 335, 341, 197, 281], ['ink', 349, 359, 197, 281],
+];
+
+const MURAL_DESIGNS = {
+  // north slab: one emblem, symmetric both ways, a little above the middle of the gable
+  emblem: {
+    colours: { bg: [212, 208, 200], blue: [74, 146, 168], dark: [64, 32, 52], ink: INK, dash: DASH },
+    anchor: [190, 238], at: [5.7, 19.9],
+    rects: [
+      ...EMBLEM_HALF, ...mirrorX(190, EMBLEM_HALF),
+      // broken double lines above and below, dashes across the middle
+      ['ink', 181, 187, 30, 88], ['ink', 193, 199, 30, 88], ['ink', 181, 187, 101, 117], ['ink', 193, 199, 101, 117],
+      ['ink', 181, 187, 355, 369], ['ink', 193, 199, 355, 369], ['ink', 181, 187, 383, 434], ['ink', 193, 199, 383, 434],
+      ['dash', 113, 182, 236, 241], ['dash', 198, 267, 236, 241],
+    ],
+  },
+  // middle slab: a ring of bars between the ends of two more, a bird-like mark at each end
+  chain: {
+    colours: { bg: [214, 208, 196], blue: [86, 164, 206], dark: [66, 36, 64], ink: INK, dash: DASH, mauve: [160, 136, 138] },
+    anchor: [207, 370], at: [5.63, 16.1],
+    rects: [
+      // top: the upper right quarter of a ring
+      ['blue', 235, 272, 25, 141], ['dark', 275, 316, 48, 109], ['dark', 329, 362, 84, 113],
+      ['blue', 324, 350, 123, 214], ['ink', 367, 373, 129, 215], ['ink', 382, 393, 129, 215],
+      // middle ring, left half
+      ['blue', 140, 177, 230, 347], ['dark', 99, 138, 260, 311], ['dark', 51, 86, 289, 313],
+      ['blue', 67, 93, 327, 408], ['ink', 28, 36, 329, 412], ['ink', 44, 50, 329, 412],
+      ['blue', 144, 182, 401, 506], ['dark', 106, 144, 425, 477], ['dark', 60, 93, 424, 449],
+      // middle ring, right half, with mauve where the left has blue
+      ['mauve', 271, 324, 249, 321], ['dark', 301, 313, 254, 273], ['dark', 327, 344, 251, 314],
+      ['blue', 325, 352, 326, 412], ['ink', 363, 369, 328, 414], ['ink', 377, 384, 328, 414],
+      ['mauve', 271, 323, 427, 467], ['dark', 302, 316, 465, 483], ['dark', 325, 343, 424, 481],
+      ['dash', 128, 200, 367, 373], ['dash', 215, 292, 367, 373],
+      ['ink', 196, 203, 231, 248], ['ink', 201, 208, 487, 501],
+      // bottom: the lower right quarter of a ring
+      ['ink', 363, 367, 515, 579], ['ink', 376, 386, 516, 592], ['blue', 324, 350, 520, 598],
+      ['blue', 243, 276, 577, 680], ['dark', 324, 358, 604, 626], ['dark', 277, 315, 605, 652],
+      // the bird-like marks: a block, a head, a tick and a dot (their wings are polygons)
+      ['mauve', 128, 198, 43, 72], ['ink', 157, 172, 23, 42], ['ink', 162, 169, 77, 106], ['ink', 203, 216, 17, 38],
+      ['mauve', 150, 210, 630, 648], ['ink', 173, 185, 608, 627], ['ink', 177, 190, 660, 673], ['ink', 217, 228, 658, 678],
+    ],
+    polys: [
+      ['ink', [[86, 51], [160, 36], [163, 45], [88, 56]]],
+      ['ink', [[112, 655], [188, 656], [189, 665], [113, 660]]],
+    ],
+  },
+};
+
+let muralGrain = null;
+function gableMural(design, seed) {
+  const W = 512, H = 1392;
+  const { w: MW, h: MH, bays, floors } = MURAL;
+  const bw = MW / bays, fh = MH / floors;
+  const D = MURAL_DESIGNS[design];
+  const { c, ctx } = makeCanvas(W, H);
+  // the design first, drawn by the canvas so its edges are antialiased
+  const X = (x) => ((D.at[0] + (x - D.anchor[0]) * TRACE[0]) / MW) * W;
+  const Y = (y) => (1 - (D.at[1] - (y - D.anchor[1]) * TRACE[1]) / MH) * H;
+  const paint = (k) => rgb(...D.colours[k]);
+  ctx.fillStyle = paint('bg');
+  ctx.fillRect(0, 0, W, H);
+  for (const [k, x0, x1, y0, y1] of D.rects) {
+    ctx.fillStyle = paint(k);
+    ctx.fillRect(X(x0), Y(y0), X(x1 + 1) - X(x0), Y(y1 + 1) - Y(y0));
+  }
+  for (const [k, pts] of D.polys ?? []) {
+    ctx.fillStyle = paint(k);
+    ctx.beginPath();
+    pts.forEach(([x, y], i) => (i ? ctx.lineTo(X(x), Y(y)) : ctx.moveTo(X(x), Y(y))));
+    ctx.fill();
+  }
+  const img = ctx.getImageData(0, 0, W, H);
+  const d = img.data;
+  const hf = new Float32Array(W * H);
+  // mottling at half and fading at an eighth of the resolution: both are smooth
+  muralGrain ??= { fine: fbmField(W / 2, H / 2, 48, 130, 2, 71), broad: fbmField(W / 8, H / 8, 3, 8, 2, 72) };
+  const { fine, broad } = muralGrain;
+  const rng = new Rng(seed);
+  const jw = 0.03; // sealed joint between panels, metres
+  for (let y = 0; y < H; y++) {
+    const my = (1 - (y + 0.5) / H) * MH;
+    const jy = Math.abs(my - Math.round(my / fh) * fh);
+    for (let x = 0; x < W; x++) {
+      const i = y * W + x, o = i * 4;
+      const mx = ((x + 0.5) / W) * MW;
+      // paint over aggregate: pebbles show through as specks, the paint has faded unevenly
+      let m = 0.92 + 0.12 * fine[(y >> 1) * (W >> 1) + (x >> 1)];
+      let hv = 0.5;
+      if (rng.next() < 0.05) { m *= 0.86 + rng.next() * 0.22; hv += 0.25; }
+      const fade = 0.1 + 0.16 * broad[(y >> 3) * (W >> 3) + (x >> 3)];
+      let r = lerp(d[o], 196, fade) * m, g = lerp(d[o + 1], 192, fade) * m, b = lerp(d[o + 2], 184, fade) * m;
+      const jx = Math.abs(mx - Math.round(mx / bw) * bw);
+      if (Math.min(jx, jy) < jw) { r *= 0.5; g *= 0.5; b *= 0.5; hv = 0.05; }
+      d[o] = r; d[o + 1] = g; d[o + 2] = b;
+      hf[i] = hv;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  // grime run off the roof edge and the joints
+  for (let k = 0; k < 46; k++) {
+    const x = rng.next() * W, y0 = k < 18 ? 0 : Math.round(rng.next() * floors) * (H / floors);
+    const len = (k < 18 ? 3 + rng.next() * 9 : 0.6 + rng.next() * 2) * (H / MH);
+    const g = ctx.createLinearGradient(0, y0, 0, y0 + len);
+    g.addColorStop(0, rgb(70, 64, 58, 0.08 + rng.next() * 0.1));
+    g.addColorStop(1, rgb(70, 64, 58, 0));
+    ctx.fillStyle = g;
+    ctx.fillRect(x, y0, 2 + rng.next() * 6, len);
+  }
+  return { map: canvasTex(c, { repeat: false }), normalMap: normalTex(hf, W, H, 1.2, false) };
+}
+
 // ------------------------------------------------------------------------------------ signs
 
 class SignAtlas {
@@ -1505,6 +1638,7 @@ export async function createTextures(onStep = () => {}, { aniso = 8 } = {}) {
     ['Rasen und Sand', () => { T.grass = grass(); T.dirt = dirt(); T.sand = sand(); T.mud = dirt(93, [86, 74, 58]); }],
     ['Bäume', () => { T.bark = bark(); T.birch = birch(); T.leaves = leaves(); T.tufts = tufts(); T.foliage = foliage(); }],
     ['Gardinen und Schrankwände', () => { T.lace = lace(); T.plants = plants(); T.rooms = rooms(); T.wallpaper = wallpapers(); }],
+    ['Giebelbilder', () => { T.murals = { emblem: gableMural('emblem', 81), chain: gableMural('chain', 82) }; }],
     ['Kleinkram', () => {
       T.far = farFacade();
       T.plaster = plaster();

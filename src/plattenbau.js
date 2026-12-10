@@ -218,13 +218,26 @@ export function buildSlab(ctx, spec) {
   edges.forEach((ed, i) => {
     const prev = edges[(i - 1 + n) % n], next = edges[(i + 1) % n];
     const perp = Math.abs(ed.dir[0] * prev.dir[0] + ed.dir[1] * prev.dir[1]) < 0.5 && Math.abs(ed.dir[0] * next.dir[0] + ed.dir[1] * next.dir[1]) < 0.5;
-    // an end cap: both neighbours turn away from it in the same direction (a U), and are long
-    const uTurn = prev.dir[0] * next.dir[0] + prev.dir[1] * next.dir[1] < -0.7 && Math.min(prev.len, next.len) > Math.min(8, ed.len * 0.6);
+    // an end cap: both neighbours turn away from it in the same direction (a U), and are long.
+    // WBS 70 slabs often step in about 6 m before the end, so a slab-deep end (9 m or more)
+    // also counts when its neighbours are only that long.
+    const nb = Math.min(prev.len, next.len);
+    const uTurn = prev.dir[0] * next.dir[0] + prev.dir[1] * next.dir[1] < -0.7 && (nb > Math.min(8, ed.len * 0.6) || (ed.len >= 9 && nb >= 4.5));
     if (ed.ents.length) ed.role = 'front';
     else if (ed.len < 2.6) ed.role = 'filler';
     else if (perp && uTurn && ed.len <= 18.5) ed.role = 'gable';
     else ed.role = 'long';
   });
+  if (spec.mural) {
+    // the painting goes on the gable that faces most nearly the given way
+    const [fx, fz] = spec.mural.facing;
+    let best = null, bd = 0.5;
+    for (const ed of edges) {
+      const dot = ed.nrm[0] * fx + ed.nrm[1] * fz;
+      if (ed.role === 'gable' && dot > bd) { bd = dot; best = ed; }
+    }
+    if (best) best.mural = spec.mural.mat;
+  }
   const fronts = edges.filter((e) => e.role === 'front');
   const longs = edges.filter((e) => e.role === 'long');
   if (!fronts.length && longs.length) {
@@ -280,6 +293,21 @@ export function buildSlab(ctx, spec) {
       addWindow(side, type, hl, frameCol());
     }
     attika(side, u, bw);
+  }
+
+  /** A gable painted over its whole height: the panels carry the mural, one storey per quad. */
+  function paintedGable(side, L, mat) {
+    const k = Math.max(1, Math.round(L / 3.0));
+    const bw = L / k;
+    for (let i = 0; i < k; i++) plinth(side, i * bw, bw, false);
+    for (let f = 0; f < floors; f++) {
+      const v0 = PLINTH + f * FH, v1 = v0 + FH;
+      const t0 = f / floors, t1 = (f + 1) / floors;
+      const a = ao(v0), b = ao(v1);
+      batch.quad(mat, side.p(0, v0, 0), side.p(L, v0, 0), side.p(L, v1, 0), side.p(0, v1, 0), side.N,
+        [0, t0, 1, t0, 1, t1, 0, t1], [[a, a, a], [a, a, a], [b, b, b], [b, b, b]]);
+    }
+    for (let i = 0; i < k; i++) attika(side, i * bw, bw);
   }
 
   function solidBay(side, u, bw, gi, ng = 4) {
@@ -434,6 +462,8 @@ export function buildSlab(ctx, spec) {
         if (loggia) loggiaBay(side, i * bw, bw, i % 4 === 0);
         else windowBay(side, i * bw, bw, 'W');
       }
+    } else if (ed.role === 'gable' && ed.mural) {
+      paintedGable(side, L, ed.mural);
     } else if (ed.role === 'gable') {
       const k = Math.max(1, Math.round(L / 3.0));
       const bw = L / k;

@@ -49,6 +49,9 @@ switched on once: Settings → Pages → Build and deployment → Source: **GitH
   have half-landing windows and ceramic tiles. The recessed loggias have ribbed coloured
   parapets, geraniums, laundry and the odd awning. Entrances have a canopy, a lamp, a bell panel
   and an enamel house number. The roofs have lift machine rooms and a forest of TV antennas.
+  Gables are blank, also where the slab steps in a few metres before its end. Two of the three
+  identical slabs at Oppermannstraße have the abstract paintings of the real ones on their west
+  gables, traced from aerial views: bars of blue and aubergine with black double lines.
 - **Windows with rooms behind them** (interior mapping): a GDR wall unit with the TV on,
   wallpaper, linoleum or parquet, kitchens with orange cabinets, the oil-painted stairwell
   hall with its letterboxes, shelves in the Kaufhalle. Net curtains ("Gardinen"), drapes, pot
