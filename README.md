@@ -12,6 +12,19 @@ sound is synthesised with WebAudio. The app ships without image or audio files.
 Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, available
 under the Open Database Licence (ODbL).
 
+[![Walking along Bruno-Leuschner-Straße, taking off over the slabs, and dusk turning to night](media/demo.webp)](media/demo.mp4)
+
+One take, 26 seconds ([full-quality MP4](media/demo.mp4)): along Bruno-Leuschner-Straße past
+the parked cars, up over the slabs with the Klingenberg chimneys smoking on the horizon, and on
+through dusk into night as the windows light up. Recorded with `tools/screencast.mjs`.
+
+[![The three identical slabs next to the start point: their gables side by side, the loggias of the middle one, its windows lighting up at dusk](media/three-blocks.webp)](media/three-blocks.mp4)
+
+The three identical 11-storey slabs next to the start point, 26 seconds
+([full-quality MP4](media/three-blocks.mp4)): their gables side by side from the west, down into
+the courtyard past the playground and along the loggias of the middle one, then up its facade
+as dusk falls and the windows light up one by one.
+
 ## What's there
 
 - **The real estate**: every block stands on its OpenStreetMap footprint with its real number
@@ -160,10 +173,20 @@ anything with buildings, roads and trees will build.
 
 ## Screenshots without a browser window
 
-`tools/` has three small Playwright scripts that use a system Chromium (set `CHROME`):
+`tools/` has four small Playwright scripts that use a system Chromium (set `CHROME`):
 
 ```sh
 CHROME=$(command -v chromium) node tools/shot.mjs "https://localhost:5173/?tod=2" out.png
 CHROME=$(command -v chromium) node tools/views.mjs "https://localhost:5173/" view- '[[0,0,0,6,0],[-125,48,96,3,3]]'
 CHROME=$(command -v chromium) node tools/xrtest.mjs "https://localhost:5173/?emulate=headless" xr.png
+CHROME=$(command -v chromium) ANGLE=vulkan node tools/screencast.mjs "https://localhost:5173/" demo
 ```
+
+`screencast.mjs` records the screencasts above: `demo` or `three-blocks`. It flies the camera
+along the shot's keyframes (`SHOTS` at the top of the script) and steps the app's clock by
+exactly 1/30 s per frame, so the video is smooth however slowly the frames render. It writes
+`media/<shot>.mp4` and the animated `media/<shot>.webp` preview, and needs `ffmpeg` and
+`img2webp` (from libwebp; on NixOS, `nix shell nixpkgs#libwebp`).
+`ANGLE=vulkan` renders on the GPU (about 8 minutes). Without it, SwiftShader renders on the
+CPU, which works anywhere but takes much longer. `FPS=6` renders a quick draft for checking
+the camera path.
