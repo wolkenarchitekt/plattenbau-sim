@@ -25,6 +25,17 @@ The three identical 11-storey slabs next to the start point, 26 seconds
 the courtyard past the playground and along the loggias of the middle one, then up its facade
 as dusk falls and the windows light up one by one.
 
+## Live version
+
+**<https://wolkenarchitekt.github.io/plattenbau-sim/>**
+
+Open it in Quest Browser and press **ENTER VR**, or click (on a phone: tap) to start on the
+desktop. GitHub Pages serves it over real HTTPS, so there is no certificate warning, no port to
+open and no USB cable. The first load builds the whole estate and takes a few seconds.
+
+`.github/workflows/pages.yml` builds and deploys it on every push to `marzahn`. It needs Pages
+switched on once: Settings → Pages → Build and deployment → Source: **GitHub Actions**.
+
 ## What's there
 
 - **The real estate**: every block stands on its OpenStreetMap footprint with its real number
