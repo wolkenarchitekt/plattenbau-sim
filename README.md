@@ -122,7 +122,9 @@ internet access the first time.
 ### Without a headset
 
 - **Desktop:** open the page and click to start.
-- **Phone:** tap to start, then use the left half of the screen to walk and the right half to look.
+- **Phone or tablet:** tap to start. A stick at the bottom left walks: it moves to wherever your
+  left thumb comes down, and pushing past its ring hurries. Drag on the right half of the screen
+  to look around. The Ton button switches the sound on and off.
 - **Emulated Quest 2 (dev server only):** `https://localhost:5173/?emulate` loads Meta's IWER
   runtime with its DevUI.
 

@@ -36,6 +36,9 @@ async function boot() {
   };
 
   const isQuest = /OculusBrowser|Quest|Pico/i.test(navigator.userAgent);
+  // phones and tablets: touch help, stick and look pad, and a sound button (index.html)
+  const touch = matchMedia('(pointer: coarse)').matches && navigator.maxTouchPoints > 0 && !isQuest;
+  document.body.classList.toggle('touch', touch);
   const low = params.get('quality') === 'low' || (isQuest && params.get('quality') !== 'high');
   const quality = { low, shadowSize: low ? 2048 : 4096, shadowExtent: low ? 70 : 95, tufts: low ? 2600 : 5200, aniso: low ? 4 : 8 };
 
@@ -71,15 +74,16 @@ async function boot() {
   const toggleAudio = () => {
     audio.init();
     const muted = audio.toggle();
-    showToast(muted ? 'Ton aus' : 'Ton an', 'M / B-Taste');
+    document.body.classList.toggle('muted', muted);
+    showToast(muted ? 'Ton aus' : 'Ton an', touch ? '' : 'M / B-Taste');
   };
   const flyBtn = document.getElementById('flybtn');
   const onFly = (on) => {
     document.body.classList.toggle('flying', on);
     flyBtn.textContent = on ? 'Landen' : 'Fliegen';
     if (renderer.xr.isPresenting) return;
-    if (on) showToast('Fliegen', matchMedia('(pointer: coarse)').matches ? 'Blickrichtung steuert die Höhe' : 'Leertaste / C: steigen · sinken · Mausrad: Tempo · F: landen');
-    else showToast('Landen', 'F: wieder abheben');
+    if (on) showToast('Fliegen', touch ? 'Blickrichtung steuert die Höhe' : 'Leertaste / C: steigen · sinken · Mausrad: Tempo · F: landen');
+    else showToast('Landen', touch ? 'Fliegen: wieder abheben' : 'F: wieder abheben');
   };
   const onFlySpeed = (k) => showToast('Fluggeschwindigkeit', `×${k < 1 ? k.toFixed(2) : k.toFixed(1)}`);
   // tram lines: today's BVG lines (the default) or the BVB network of October 1984
@@ -93,7 +97,20 @@ async function boot() {
   showLines(world.setTramEra(params.get('lines') === '1984' ? '1984' : 'today'));
   // walking and hurrying speed in m/s (?walk=2.25&run=6.3); left out or not a number: the defaults
   const speed = (k) => { const v = Number(params.get(k)); return params.has(k) && v > 0 ? Math.min(v, 30) : undefined; };
-  const player = new Player({ renderer, camera, rig, scene, world, dom: renderer.domElement, onCycle: cycle, onToggleAudio: toggleAudio, onFly, onFlySpeed, onLines: toggleLines, walk: speed('walk'), run: speed('run') });
+  // the touch stick follows the left thumb, the look pad the right one
+  const stickEl = document.getElementById('stick'), knobEl = document.getElementById('knob'), lookEl = document.getElementById('lookpad');
+  const onTouch = ({ move, look, run }) => {
+    stickEl.classList.toggle('active', !!move);
+    stickEl.classList.toggle('hurry', !!run);
+    stickEl.style.left = move ? `${move.x0 - 60}px` : '';
+    stickEl.style.top = move ? `${move.y0 - 60}px` : '';
+    const dx = move ? move.x - move.x0 : 0, dy = move ? move.y - move.y0 : 0, k = Math.min(1, 60 / (Math.hypot(dx, dy) || 1));
+    knobEl.style.transform = move ? `translate(${dx * k}px, ${dy * k}px)` : '';
+    lookEl.classList.toggle('active', !!look);
+    lookEl.style.left = look ? `${look.x - 60}px` : '';
+    lookEl.style.top = look ? `${look.y - 60}px` : '';
+  };
+  const player = new Player({ renderer, camera, rig, scene, world, dom: renderer.domElement, onCycle: cycle, onToggleAudio: toggleAudio, onFly, onFlySpeed, onLines: toggleLines, onTouch, walk: speed('walk'), run: speed('run') });
   world.onSwap = () => player.refreshWorld(); // the world rebuilds the detail around you as you move
   atmosphere.listeners.push((p) => showToast(p.name, p.sub));
 
@@ -112,6 +129,9 @@ async function boot() {
   // ---------------------------------------------------------------- XR + UI
   const vrButton = VRButton.createButton(renderer);
   document.body.appendChild(vrButton);
+  // a phone without VR doesn't need a button saying so (it would sit on the touch help)
+  if (touch) navigator.xr?.isSessionSupported('immersive-vr').then((ok) => { if (!ok) vrButton.remove(); }).catch(() => vrButton.remove());
+  if (touch && !navigator.xr) vrButton.remove();
   let enginesAttached = false;
   const startAudio = () => {
     audio.init();
@@ -146,6 +166,7 @@ async function boot() {
   document.getElementById('todbtn').addEventListener('click', (e) => { e.stopPropagation(); e.currentTarget.blur(); cycle(); });
   flyBtn.addEventListener('click', (e) => { e.stopPropagation(); e.currentTarget.blur(); player.toggleFly(); });
   linesBtn.addEventListener('click', (e) => { e.stopPropagation(); e.currentTarget.blur(); toggleLines(); });
+  document.getElementById('soundbtn').addEventListener('click', (e) => { e.stopPropagation(); e.currentTarget.blur(); toggleAudio(); });
 
   function resize() {
     if (renderer.xr.isPresenting) return;

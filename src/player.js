@@ -63,8 +63,11 @@ const _fwd = new THREE.Vector3(), _right = new THREE.Vector3(), _want = new THRE
 const _up = new THREE.Vector3(0, 1, 0);
 
 export class Player {
-  /** walk, run: walking and hurrying speed in m/s, instead of the defaults (WALK). */
-  constructor({ renderer, camera, rig, scene, world, dom, onCycle, onToggleAudio, onFly, onFlySpeed, onLines, walk, run }) {
+  /**
+   * walk, run: walking and hurrying speed in m/s, instead of the defaults (WALK).
+   * onTouch(touch): the touch stick or look pad changed (to draw them).
+   */
+  constructor({ renderer, camera, rig, scene, world, dom, onCycle, onToggleAudio, onFly, onFlySpeed, onLines, onTouch, walk, run }) {
     this.speeds = { walk: walk ?? WALK.walk, run: run ?? WALK.run, xrWalk: walk ?? WALK.xrWalk, xrRun: run ?? WALK.xrRun };
     this.renderer = renderer;
     this.camera = camera;
@@ -82,7 +85,10 @@ export class Player {
     this.onLines = onLines;
     this.onFly = onFly;
     this.onFlySpeed = onFlySpeed;
-    this.touch = { move: null, look: null, mx: 0, my: 0 };
+    // touch: move and look are the two thumbs ({ id, x, y }: where it is now; move also has
+    // x0, y0, where it came down); mx, my: the stick, -1..1; run: pushed past the ring
+    this.touch = { move: null, look: null, mx: 0, my: 0, run: false };
+    this.onTouch = onTouch;
     this.groundY = 0; // feet height: on the ground, on a roof, or in the air when flying
     this.speed = 0; // walking speed (head bob, footsteps)
     this.flying = false;
@@ -117,20 +123,26 @@ export class Player {
       document.body.classList.toggle('locked', this.locked);
     });
 
-    // touch: left half = walk stick, right half = look
+    // touch: left half = walk stick (centred where the thumb comes down, full speed 60 px out,
+    // hurry past STICK_RUN), right half = look
+    const STICK = 60, STICK_RUN = 85;
     dom.addEventListener('touchstart', (e) => {
       for (const t of e.changedTouches) {
-        if (t.clientX < window.innerWidth / 2 && !this.touch.move) this.touch.move = { id: t.identifier, x: t.clientX, y: t.clientY };
+        if (t.clientX < window.innerWidth / 2 && !this.touch.move) this.touch.move = { id: t.identifier, x0: t.clientX, y0: t.clientY, x: t.clientX, y: t.clientY };
         else if (!this.touch.look) this.touch.look = { id: t.identifier, x: t.clientX, y: t.clientY };
       }
-      document.body.classList.add('touching');
+      this.onTouch?.(this.touch);
       e.preventDefault();
     }, { passive: false });
     dom.addEventListener('touchmove', (e) => {
       for (const t of e.changedTouches) {
-        if (this.touch.move?.id === t.identifier) {
-          this.touch.mx = clamp((t.clientX - this.touch.move.x) / 60, -1, 1);
-          this.touch.my = clamp((t.clientY - this.touch.move.y) / 60, -1, 1);
+        const m = this.touch.move;
+        if (m?.id === t.identifier) {
+          m.x = t.clientX;
+          m.y = t.clientY;
+          this.touch.mx = clamp((m.x - m.x0) / STICK, -1, 1);
+          this.touch.my = clamp((m.y - m.y0) / STICK, -1, 1);
+          this.touch.run = Math.hypot(m.x - m.x0, m.y - m.y0) > STICK_RUN;
         } else if (this.touch.look?.id === t.identifier) {
           this.yaw -= (t.clientX - this.touch.look.x) * 0.005;
           this.pitch = clamp(this.pitch - (t.clientY - this.touch.look.y) * 0.005, -1.4, 1.4);
@@ -138,13 +150,15 @@ export class Player {
           this.touch.look.y = t.clientY;
         }
       }
+      this.onTouch?.(this.touch);
       e.preventDefault();
     }, { passive: false });
     const end = (e) => {
       for (const t of e.changedTouches) {
-        if (this.touch.move?.id === t.identifier) { this.touch.move = null; this.touch.mx = this.touch.my = 0; }
+        if (this.touch.move?.id === t.identifier) { this.touch.move = null; this.touch.mx = this.touch.my = 0; this.touch.run = false; }
         if (this.touch.look?.id === t.identifier) this.touch.look = null;
       }
+      this.onTouch?.(this.touch);
     };
     dom.addEventListener('touchend', end);
     dom.addEventListener('touchcancel', end);
@@ -290,7 +304,7 @@ export class Player {
     if (k.has('KeyD') || k.has('ArrowRight')) fx += 1;
     fx += this.touch.mx;
     fz += this.touch.my;
-    const run = k.has('ShiftLeft') || k.has('ShiftRight');
+    const run = k.has('ShiftLeft') || k.has('ShiftRight') || this.touch.run;
     const c = Math.cos(this.yaw), s = Math.sin(this.yaw);
     const p = this.rig.position;
 
