@@ -22,6 +22,11 @@ const r1 = (v) => Math.round(v * 10) / 10;
 const XY = (p) => [r1((p.lon - lon0) * mLon), r1(-(p.lat - lat0) * mLat)];
 
 const flat = (pts) => pts.flat();
+// platforms: which stops they belong to, and whether OSM says they have a shelter
+const platformOf = (t) => ({
+  pt: t.tram === 'yes' ? 'tram' : t.bus === 'yes' ? 'bus' : t.railway === 'platform' ? 'rail' : 'bus',
+  sh: t.shelter === 'yes' ? 1 : t.shelter === 'no' ? 0 : undefined,
+});
 const near1 = (pts, r) => pts.some(([x, z]) => Math.hypot(x, z) < r);
 const closed = (pts) => pts.length > 3 && pts[0][0] === pts[pts.length - 1][0] && pts[0][1] === pts[pts.length - 1][1];
 const open = (pts) => (closed(pts) ? pts.slice(0, -1) : pts);
@@ -106,7 +111,14 @@ for (const e of near) {
         p: flat(pts), t: t.highway, n: t.name, o: t.old_name, l: num(t.lanes), ow: t.oneway === 'yes' ? 1 : t.oneway === '-1' ? -1 : 0,
         w: num(t.width), f: t.footway, svc: t.service, sf: t.surface, br: t.bridge === 'yes' ? 1 : undefined,
         dc: t.dual_carriageway === 'yes' ? 1 : undefined, pk: t['parking:right'] || t['parking:both'] || t['parking:left'] ? 1 : undefined,
+        ...(t.highway === 'platform' ? platformOf(t) : {}),
       });
+      continue;
+    }
+    // tram and train platforms drawn as a line along the track (as a walkway, like bus platforms)
+    if ((t.railway === 'platform' || t.public_transport === 'platform') && !closed(pts)) {
+      if (!near1(pts, R.ground)) continue;
+      data.roads.push({ p: flat(pts), t: 'platform', n: t.name, ...platformOf(t) });
       continue;
     }
     if (t.railway && ['tram', 'light_rail', 'rail', 'subway'].includes(t.railway)) {
@@ -141,7 +153,8 @@ for (const e of near) {
     else if (t.highway === 'street_lamp') N.lamp.push([x, z]);
     else if (t.highway === 'traffic_signals') N.signal.push([x, z]);
     else if (t.highway === 'crossing' || t.railway === 'crossing') N.crossing.push([x, z, t.crossing ?? t['crossing:markings'] ?? '', t.crossing_ref ?? '']);
-    else if (t.highway === 'bus_stop') N.bus.push([x, z, t.name ?? '', t.shelter === 'yes' ? 1 : 0]);
+    // the last field: 1 if it is the stop position on the carriageway, not the stop beside it
+    else if (t.highway === 'bus_stop') N.bus.push([x, z, t.name ?? '', t.shelter === 'yes' ? 1 : 0, t.public_transport === 'stop_position' ? 1 : 0]);
     else if (t.railway === 'tram_stop') N.tram.push([x, z, t.name ?? '']);
     else if (t.amenity === 'bench' || t.leisure === 'picnic_table') N.bench.push([x, z, num(t.direction) ?? null]);
     else if (t.amenity === 'waste_basket') N.waste.push([x, z]);

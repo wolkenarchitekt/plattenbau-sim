@@ -696,37 +696,85 @@ export function buildWorld({ scene, T, M, env, quality, renderer = null, onProgr
     for (const [x, z] of MAP.nodes.bike) if (within(x, z, R_PROPS)) { P.bikeStand(ctx, x, z, facePath(x, z) + Math.PI / 2, 3); if (++n % 15 === 0) yield 'furniture'; }
     for (const [x, z] of MAP.nodes.recycling) if (within(x, z, R_PROPS) && occ.free(x, z, 1.5)) { P.glassContainers(ctx, x, z, facePath(x, z)); if (++n % 15 === 0) yield 'furniture'; }
     for (const [x, z] of MAP.nodes.post) if (within(x, z, R_PROPS)) P.postBox(ctx, x, z, facePath(x, z));
-    for (const [x, z, , shelter] of MAP.nodes.bus) {
-      if (!within(x, z, R_PROPS)) continue;
-      const ry = facePath(x, z);
-      P.stopSign(ctx, x, z, ry);
-      if (shelter) P.tramShelter(ctx, x + Math.sin(ry) * -1.5, z + Math.cos(ry) * -1.5, ry + Math.PI);
-      if (++n % 6 === 0) yield 'furniture';
-    }
     yield 'furniture';
-    // tram stops: shelter and sign on the platform next to the stop position
+
+    // Tram and bus stops: shelter and sign on the stop's platform, open to the track or the
+    // road. OSM has the stop as a node on the track or, for most bus stops here, on the
+    // carriageway (the stop position), and the platform as an area or a line beside it.
     const platformAreas = myAreas.filter((a) => a.k === 'platform');
     const platformLines = roads.filter((r) => r.t === 'platform' && near(r, r.pts, R_PROPS + 80));
-    const doneStops = [];
+    const usedPlatforms = new Set(); // one shelter per platform, however many stop nodes it has
     const stopPlates = new Set(); // stations whose plates list the lines calling there
-    for (const [x, z, station] of MAP.nodes.tram) {
-      if (!within(x, z, R_PROPS + 40)) continue;
+    /** The nearest free platform of a stop (one of its name first): its middle, direction and half length. */
+    const platformOf = (x, z, name, tram) => {
       let best = null;
-      for (const a of platformAreas) {
-        const d = Math.hypot(a.c[0] - x, a.c[1] - z);
-        if (d < 30 && (!best || d < best.d)) best = { d, c: a.c, r: minRect(a.poly) };
+      const consider = (pf, d, c, dir, half) => {
+        const score = d + (pf.n && name && pf.n !== name ? 15 : 0);
+        if (!usedPlatforms.has(pf) && (!best || score < best.score)) best = { pf, score, c, dir, half };
+      };
+      if (tram) {
+        for (const a of platformAreas) {
+          const d = Math.hypot(a.c[0] - x, a.c[1] - z);
+          if (d < 30) { const r = minRect(a.poly); consider(a, d, a.c, [r.dirX, r.dirZ], r.len / 2); }
+        }
       }
       for (const l of platformLines) {
-        const c = l.pts[Math.floor(l.pts.length / 2)];
-        const d = Math.hypot(c[0] - x, c[1] - z);
-        if (d < 30 && (!best || d < best.d)) { const r = minRect(l.pts); best = { d, c, r }; }
+        if ((l.pt === 'bus') === tram) continue; // tram and train platforms for trams, bus platforms for buses
+        const path = new Path(l.pts), d = path.project(x, z).d;
+        if (d < (tram ? 15 : 25)) consider(l, d, path.point(path.length / 2), path.tangent(path.length / 2), path.length / 2);
       }
-      if (!best || doneStops.some((p) => Math.hypot(p[0] - best.c[0], p[1] - best.c[1]) < 5)) continue;
-      doneStops.push(best.c);
-      const ry = Math.atan2(-best.r.dirZ, best.r.dirX);
-      P.tramShelter(ctx, best.c[0], best.c[1], ry);
-      P.stopSign(ctx, best.c[0] + best.r.dirX * 9, best.c[1] + best.r.dirZ * 9, ry, 'hstop', signs.stopPlate(station, callsAt(station)));
+      return best;
+    };
+    /** Shelter (if any) at c along dir, open towards (tx, tz), and the sign a few metres on. */
+    const stopAt = (c, dir, half, tx, tz, shelter, plate) => {
+      let ry = Math.atan2(-dir[1], dir[0]);
+      if (Math.sin(ry) * (tx - c[0]) + Math.cos(ry) * (tz - c[1]) < 0) ry += Math.PI;
+      if (shelter) P.tramShelter(ctx, c[0], c[1], ry);
+      // the sign a few metres along the platform, either way, wherever it is off the road
+      const along = shelter ? Math.min(9, Math.max(4.2, half - 1)) : 0;
+      const onRoad = (s) => roadIdx.inside(c[0] + dir[0] * s, c[1] + dir[1] * s, (d) => d.drive, 0.4);
+      const s = [along, -along, 4.2, -4.2].find((v) => !onRoad(v)) ?? along;
+      P.stopSign(ctx, c[0] + dir[0] * s, c[1] + dir[1] * s, ry, 'hstop', plate);
+    };
+    for (const [x, z, station] of MAP.nodes.tram) {
+      if (!within(x, z, R_PROPS + 40)) continue;
+      const best = platformOf(x, z, station, true);
+      if (!best) continue;
+      usedPlatforms.add(best.pf);
+      const track = tramIdx.nearest(best.c[0], best.c[1], 20);
+      stopAt(best.c, best.dir, best.half, track?.px ?? x, track?.pz ?? z, best.pf.sh !== 0, signs.stopPlate(station, callsAt(station)));
       stopPlates.add(station);
+    }
+    // a bus stop stands clear of the road as drawn (platforms are often mapped closer to its middle)
+    const clearOf = (c, road) => {
+      const need = road.data.w / 2 + 1.4;
+      if (road.d >= need) return c;
+      const [ux, uz] = road.d > 0.2 ? [(c[0] - road.px) / road.d, (c[1] - road.pz) / road.d] : [-road.dir[1], road.dir[0]];
+      return [road.px + ux * need, road.pz + uz * need];
+    };
+    for (const [x, z, name, shelter, onRoad] of MAP.nodes.bus) {
+      if (!within(x, z, R_PROPS)) continue;
+      const best = platformOf(x, z, name, false);
+      if (best) {
+        usedPlatforms.add(best.pf);
+        const road = roadIdx.nearest(best.c[0], best.c[1], 20, (d) => d.drive);
+        const c = road ? clearOf(best.c, road) : best.c;
+        stopAt(c, best.dir, best.half, road?.px ?? x, road?.pz ?? z, shelter || best.pf.sh === 1);
+      } else {
+        // no platform mapped: along the road and open to it; a stop on the carriageway moves to
+        // the kerb, on the side with a footway (else on the right of the way's direction)
+        const road = roadIdx.nearest(x, z, 20, (d) => d.drive);
+        if (!road) continue;
+        let c = [x, z];
+        if (onRoad) {
+          const nx = -road.dir[1], nz = road.dir[0], off = road.data.w / 2 + 1.4;
+          const walk = (s) => roadIdx.nearest(x + nx * off * s, z + nz * off * s, 8, (d) => !d.drive)?.d ?? 99;
+          const s = walk(-1) < walk(1) ? -1 : 1;
+          c = [x + nx * off * s, z + nz * off * s];
+        }
+        stopAt(clearOf(c, { ...road, d: Math.hypot(c[0] - road.px, c[1] - road.pz) }), road.dir, 4, road.px, road.pz, shelter);
+      }
+      if (++n % 6 === 0) yield 'bus stops';
     }
     yield 'tram stops';
 
