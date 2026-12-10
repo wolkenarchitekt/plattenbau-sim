@@ -54,12 +54,6 @@ export class Signs {
       c.fillStyle = '#222'; c.font = font(14); c.fillText('17  18', 10, 22);
       for (let i = 0; i < 9; i++) c.fillRect(10, 34 + i * 9, 30 + ((i * 37) % 40), 3);
     });
-    A.add('tramdest', 512, 88, (c, w, h) => {
-      c.fillStyle = '#151515'; c.fillRect(0, 0, w, h);
-      c.fillStyle = '#f2e6b8'; c.textBaseline = 'middle';
-      c.font = font(64); c.fillText('17', 18, h / 2 + 3);
-      fitText(c, 'S-Bhf. Marzahn', 120, h / 2 + 3, w - 132, 52, 'bold');
-    });
     A.add('kaufhalle', 1024, 150, (c, w, h) => {
       c.fillStyle = '#c4251c'; c.textAlign = 'center'; c.textBaseline = 'middle';
       c.font = font(128, '900', '"DejaVu Sans", Arial, sans-serif');
@@ -107,6 +101,41 @@ export class Signs {
       c.fillStyle = '#111'; c.textAlign = 'center'; c.textBaseline = 'middle';
       fitText(c, s, w / 2, h / 2 + 2, w - 28, 40, 'bold');
     });
+  }
+
+  /**
+   * Tram destination sign: line number and destination. 1984: the BVB roller blind, cream
+   * letters on black; today: the BVG's amber LED matrix.
+   */
+  tramDest(era, ref, dest) {
+    return this.atlas.add(`tram:${era}:${ref}:${dest}`, 512, 88, (c, w, h) => {
+      c.fillStyle = era === 'today' ? '#0b0a09' : '#151515';
+      c.fillRect(0, 0, w, h);
+      c.fillStyle = era === 'today' ? '#ffa31a' : '#f2e6b8';
+      c.textBaseline = 'middle';
+      fitText(c, ref, 16, h / 2 + 3, 104, 64, 'bold');
+      fitText(c, dest, 130, h / 2 + 3, w - 142, dest.length > 22 ? 40 : 50, 'bold');
+      if (era === 'today') {
+        // the LED matrix: dark gaps between the dots
+        c.fillStyle = 'rgba(11, 10, 9, 0.6)';
+        for (let x = 0; x < w; x += 4) c.fillRect(x, 0, 1.4, h);
+        for (let y = 0; y < h; y += 4) c.fillRect(0, y, w, 1.4);
+      }
+    });
+  }
+
+  /** The timetable plate at a tram stop: the lines that call there, repainted per network. */
+  stopPlate(station, refs = []) {
+    const name = 'plate:' + station;
+    const draw = (c, w, h) => {
+      c.fillStyle = '#f4f1e6'; c.fillRect(0, 0, w, h);
+      c.strokeStyle = '#333'; c.lineWidth = 3; c.strokeRect(2, 2, w - 4, h - 4);
+      c.fillStyle = '#222'; c.textBaseline = 'alphabetic';
+      fitText(c, refs.join('  '), 10, 24, w - 20, 16, 'bold');
+      for (let i = 0; i < 9; i++) c.fillRect(10, 34 + i * 9, 30 + ((i * 37) % 40), 3);
+    };
+    if (this.atlas.items.has(name)) this.atlas.repaint(name, draw);
+    return this.atlas.add(name, 96, 128, draw);
   }
 
   /** House number plates are created on demand. */

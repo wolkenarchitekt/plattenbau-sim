@@ -8,7 +8,8 @@ import { buildHouse, buildGarage, buildShed, buildShop } from './houses.js';
 import { DRIVABLE, WALKWAYS, roadWidth, ribbon, dashes, kerbs, zebra, fillPolygon, slab, track, offsets } from './roads.js';
 import * as P from './props.js';
 import { Vegetation } from './vegetation.js';
-import { Fleet, Traffic, Tram, TramFleet, tramLoops, tramStops } from './vehicles.js';
+import { Fleet, Traffic, Tram, TramFleet, tramLoops } from './vehicles.js';
+import { tramServices, stationsOn, buildTrams } from './tramlines.js';
 import { GlowPoints, farBlocks, Skyline } from './landmarks.js';
 import { Signs, pedestrianLensTextures } from './signs.js';
 import { Rng, TileNoise, smoothstep } from './util.js';
@@ -383,7 +384,8 @@ export function buildWorld({ scene, T, M, env, quality, onProgress = () => {} })
   const platformAreas = areas.filter((a) => a.k === 'platform');
   const platformLines = roads.filter((r) => r.t === 'platform');
   const doneStops = [];
-  for (const [x, z] of MAP.nodes.tram) {
+  const stopPlates = new Set(); // stations whose plates list the lines calling there
+  for (const [x, z, station] of MAP.nodes.tram) {
     if (!within(x, z, R_PROPS + 40)) continue;
     let best = null;
     for (const a of platformAreas) {
@@ -400,7 +402,8 @@ export function buildWorld({ scene, T, M, env, quality, onProgress = () => {} })
     doneStops.push(best.c);
     const ry = Math.atan2(-best.r.dirZ, best.r.dirX);
     P.tramShelter(ctx, best.c[0], best.c[1], ry);
-    P.stopSign(ctx, best.c[0] + best.r.dirX * 9, best.c[1] + best.r.dirZ * 9, ry);
+    P.stopSign(ctx, best.c[0] + best.r.dirX * 9, best.c[1] + best.r.dirZ * 9, ry, 'hstop', signs.stopPlate(station));
+    stopPlates.add(station);
   }
 
   // traffic lights: a pole at the right-hand kerb, facing the cars that approach
@@ -776,30 +779,36 @@ export function buildWorld({ scene, T, M, env, quality, onProgress = () => {} })
   }
   const traffic = new Traffic(fleet, routes, lights, rng);
   fleet.build(scene);
-  // trams: every line within 400 m of the start runs a loop out on one track and back on the
-  // other, turning round 1.3 km out. Trams are spaced evenly round the loop: on the line past
-  // the estate one comes about every 100 s each way, on the others every few minutes.
-  const trams = [];
+  // trams: two networks to switch between, the BVB lines of October 1984 and today's BVG lines
+  // (tramlines.js). Each line runs out along its route and back on the other track, turning
+  // round 1.3 km out, out of sight. Its trams are spaced evenly round the loop.
   const tramVoice = { position: V(0, 0, 0), v: 0 }; // follows the nearest tram, for the sound
-  let tramFleet = null;
+  const tramNets = {};
+  let tramEra = '1984';
   {
     const chains = chainLines(MAP.rails.filter((r) => r.t === 'tram' && !r.tn).map((r) => pairs(r.p))).filter((c) => polylineLength(c) > 300);
     const loops = tramLoops(chains, { near: 400, reach: 1300 });
-    const template = loops.length ? Tram.template(M, T, signs.get('tramdest')) : null;
-    loops.forEach(({ out, back, single }, li) => {
-      const paths = [out, back];
-      const stops = tramStops(paths, MAP.nodes.tram);
-      const loop = out.length + back.length;
-      // rough round trip: cruising, plus braking, dwelling and pulling away at each stop
-      const roundTrip = loop / 10 + (stops[0].length + stops[1].length) * 30;
-      const n = single ? 1 : Math.max(1, Math.round(roundTrip / (li === 0 ? 100 : 240)));
-      for (let k = 0; k < n; k++) trams.push(new Tram({ paths, stops, at: ((k + 0.5) / n) * loop }));
-    });
-    if (trams.length) {
-      tramFleet = new TramFleet(template, trams);
-      scene.add(tramFleet.group);
+    const template = Tram.template(M, T);
+    for (const era of ['1984', 'today']) {
+      const services = tramServices(era, { lines: MAP.lines ?? [], nodes: MAP.nodes.tram, loops, reach: 1300 });
+      // successive trams of a line take turns with its destinations (short workings)
+      const trams = buildTrams(services, MAP.nodes.tram, (sv, k) => sv.dest.map((d) => signs.tramDest(era, sv.ref, d[k % d.length])));
+      const calls = new Map(); // station -> lines calling there
+      for (const sv of services) for (const P of sv.paths) for (const st of stationsOn(P, MAP.nodes.tram)) calls.set(st, new Set([...(calls.get(st) ?? []), sv.ref]));
+      const tramFleet = trams.length ? new TramFleet(template, trams) : null;
+      if (tramFleet) { tramFleet.group.visible = era === tramEra; scene.add(tramFleet.group); }
+      tramNets[era] = { trams, fleet: tramFleet, calls };
     }
   }
+  /** Switch the trams (and the stop timetables) to the 1984 or today's network. */
+  function setTramEra(era) {
+    tramEra = tramNets[era] ? era : '1984';
+    for (const [e, net] of Object.entries(tramNets)) if (net.fleet) net.fleet.group.visible = e === tramEra;
+    const order = (a, b) => a.localeCompare(b, 'de', { numeric: true });
+    for (const st of stopPlates) signs.stopPlate(st, [...(tramNets[tramEra].calls.get(st) ?? [])].sort(order));
+    return tramEra;
+  }
+  setTramEra(tramEra);
 
   // ------------------------------------------------------------------------ instanced details
   onProgress('Balkonkästen und Antennen');
@@ -914,16 +923,21 @@ export function buildWorld({ scene, T, M, env, quality, onProgress = () => {} })
   }
 
   return {
-    colliders, solids, groundHeight, signal: lights, traffic, fleet, trams, tramVoice, skyline, farMat, glows, pools, windows,
+    colliders, solids, groundHeight, signal: lights, traffic, fleet, tramVoice, skyline, farMat, glows, pools, windows,
+    allTrams: Object.values(tramNets).flatMap((n) => n.trams),
+    get trams() { return tramNets[tramEra].trams; },
+    get tramEra() { return tramEra; },
+    setTramEra,
     walkRadius: R_WALK, flyRadius: R_TREES + 30, flyCeiling: 160, spawn: spawnPoint(), carpetPos: carpetPos ?? V(0, 1.4, 0),
     info: { drawCalls: staticMeshes.length + windowMeshes.length },
     update(dt, t, player) {
       lights.update(dt);
       traffic.update(dt, player);
       fleet.update();
-      tramFleet?.update(dt, player);
+      const net = tramNets[tramEra];
+      net.fleet?.update(dt, player);
       let nearest = null, nd = Infinity;
-      for (const tr of trams) {
+      for (const tr of net.trams) {
         const d = Math.hypot(tr.position.x - player.x, tr.position.z - player.z);
         if (d < nd) { nd = d; nearest = tr; }
       }

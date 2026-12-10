@@ -303,7 +303,7 @@ const TRAM_DWELL = 18; // seconds at a stop
 /** Tatra KT4D two-section tram in BVB cream and red, articulated so it bends through curves. */
 export class Tram {
   /** Both sections of the car, built once; every tram shares their geometry. */
-  static template(M, tex, sign) {
+  static template(M, tex) {
     const cream = [0.93, 0.88, 0.72], red = [0.72, 0.2, 0.1];
     const Wd = 2.18, secL = TRAM_SEC;
     const section = (front) => {
@@ -335,10 +335,9 @@ export class Tram {
         b.box(M.metal, 0, 5.08, 0, 0.12, 0.06, 1.5);
       }
       for (const m of b.build(g)) m.castShadow = true;
-      const sg = new THREE.PlaneGeometry(1.5, 0.26);
-      const uv = sg.attributes.uv;
-      for (let i = 0; i < uv.count; i++) uv.setXY(i, sign.u0 + uv.getX(i) * (sign.u1 - sign.u0), sign.v0 + uv.getY(i) * (sign.v1 - sign.v0));
-      const sm = new THREE.Mesh(sg, new THREE.MeshBasicMaterial({ map: tex.signs.texture, transparent: true }));
+      // destination blind: each tram shows its own cell of the sign atlas (see TramFleet)
+      const sm = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.26), new THREE.MeshBasicMaterial({ map: tex.signs.texture, transparent: true }));
+      sm.userData.sign = true;
       sm.rotation.y = out > 0 ? Math.PI / 2 : -Math.PI / 2;
       sm.position.set(endX + out * 0.075, 2.62, 0);
       g.add(sm);
@@ -350,9 +349,10 @@ export class Tram {
   /**
    * paths: the line's two tracks [out, back] in the direction of travel. stops: arc lengths of
    * the stops on each. at: where on the loop (out, then back) the tram starts, in metres.
-   * A tram only moves; TramFleet draws them all.
+   * signs: the sign atlas cells it shows on each track. A tram only moves; TramFleet draws them.
    */
-  constructor({ paths, stops, at = 0 }) {
+  constructor({ paths, stops, at = 0, signs = null }) {
+    this.signs = signs;
     this.secL = TRAM_SEC;
     this.gapL = TRAM_GAP;
     this.front = new THREE.Object3D();
@@ -415,12 +415,45 @@ export class Tram {
   }
 }
 
+/** Distance from x, z to a path's track, up to 10 m (further is 10). Its segments are kept in a grid. */
+const trackGrids = new WeakMap();
+function nearTrack(P, x, z) {
+  let g = trackGrids.get(P);
+  if (!g) {
+    g = new Map();
+    for (let i = 0; i < P.pts.length - 1; i++) {
+      const [ax, az] = P.pts[i], [bx, bz] = P.pts[i + 1];
+      for (let cx = Math.floor(Math.min(ax, bx) / 10); cx <= Math.floor(Math.max(ax, bx) / 10); cx++) {
+        for (let cz = Math.floor(Math.min(az, bz) / 10); cz <= Math.floor(Math.max(az, bz) / 10); cz++) {
+          const k = cx + ',' + cz;
+          if (!g.has(k)) g.set(k, []);
+          g.get(k).push(i);
+        }
+      }
+    }
+    trackGrids.set(P, g);
+  }
+  let best = 10;
+  const cx = Math.floor(x / 10), cz = Math.floor(z / 10);
+  for (let i = -1; i <= 1; i++) {
+    for (let j = -1; j <= 1; j++) {
+      for (const k of g.get(cx + i + ',' + (cz + j)) ?? []) {
+        const [ax, az] = P.pts[k], [bx, bz] = P.pts[k + 1];
+        const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz || 1e-9;
+        const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2));
+        best = Math.min(best, Math.hypot(x - ax - dx * t, z - az - dz * t));
+      }
+    }
+  }
+  return best;
+}
+
 /**
  * All the trams, drawn with one instanced mesh per part of a section, so any number of them
  * costs the same few draw calls. Where lines share a track, a tram slows down behind the one
- * ahead and waits 30 m back, and at a junction where two tracks join, the tram further from it
- * lets the nearer one go first. Trams further than `hide` metres from the viewer are not
- * drawn: that is where they turn round.
+ * ahead and waits 30 m back. Junctions (where tracks merge or cross) are passed one tram at a
+ * time, first come first served; the others wait before them. Trams further than `hide` metres
+ * from the viewer are not drawn: that is where they turn round.
  */
 export class TramFleet {
   constructor(template, trams, hide = 1000) {
@@ -433,7 +466,21 @@ export class TramFleet {
       g.updateMatrixWorld(true);
       g.traverse((o) => {
         if (!o.isMesh) return;
-        const mesh = new THREE.InstancedMesh(o.geometry, o.material, Math.max(1, trams.length));
+        const n = Math.max(1, trams.length);
+        let geometry = o.geometry, material = o.material;
+        if (o.userData.sign) {
+          // the sign's UVs (0..1) are mapped into each tram's cell of the atlas
+          geometry = geometry.clone();
+          geometry.setAttribute('signCell', new THREE.InstancedBufferAttribute(new Float32Array(4 * n), 4).setUsage(THREE.DynamicDrawUsage));
+          material = material.clone();
+          material.onBeforeCompile = (sh) => {
+            sh.vertexShader = sh.vertexShader
+              .replace('#include <common>', '#include <common>\nattribute vec4 signCell;')
+              .replace('#include <uv_vertex>', '#include <uv_vertex>\n\tvMapUv = mix( signCell.xy, signCell.zw, uv );');
+          };
+          material.customProgramCacheKey = () => 'tram-sign';
+        }
+        const mesh = new THREE.InstancedMesh(geometry, material, n);
         mesh.castShadow = o.castShadow;
         mesh.receiveShadow = o.receiveShadow;
         mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -443,47 +490,104 @@ export class TramFleet {
       });
     }
     this._m = new THREE.Matrix4();
-    // junctions: where one tram path runs onto another (both directions of a line never do)
+    // Junctions: where the tracks of two lines meet, merging or crossing (both directions of a
+    // line never do). Each path's conflict zone with another runs from where it comes within
+    // CLEAR of the other's track (two trams side by side would touch) to where it is clear of it
+    // again, or for a merge, to where the two become one track: from there on the trams follow
+    // each other. Tracks that only run close beside each other, as mapped, don't count.
+    const CLEAR = 3.0, ON = 0.8, tramL = 2 * TRAM_SEC + TRAM_GAP;
     const paths = [...new Set(trams.flatMap((t) => t.paths))];
-    this.joins = [];
-    for (const P of paths) {
-      for (const Q of paths) {
-        if (P === Q || trams.some((t) => t.paths.includes(P) && t.paths.includes(Q))) continue;
-        let was = true;
-        for (let s = 0; s <= P.length; s += 6) {
-          const [x, z] = P.point(s), q = Q.project(x, z), on = q.d < 0.8;
-          if (on && !was) this.joins.push({ P, Q, sP: s, sQ: q.s });
-          was = on;
+    const zones = []; // { P, a, b, x, z }
+    const zonesOn = (P, Q) => {
+      const d = [];
+      for (let s = 0; s <= P.length; s++) { const [x, z] = P.point(s); d.push(nearTrack(Q, x, z)); }
+      for (let s = 0; s < d.length; s++) {
+        if (d[s] >= CLEAR) continue;
+        const a = s;
+        while (s + 1 < d.length && d[s + 1] < CLEAR) s++;
+        const b = s;
+        if (a === 0) continue; // on the same track from the start: they only part here
+        let m = a, on = -1;
+        for (let k = a; k <= b; k++) {
+          if (d[k] < d[m]) m = k;
+          if (on < 0 && d[k] < ON) on = k;
         }
+        if (d[m] > 1) continue; // close beside it, but never on it
+        let merge = false;
+        if (on >= 0 && b - on >= 30 && d.slice(on, on + 30).every((v) => v < ON)) {
+          const [px, pz] = P.point(on), [tx, tz] = P.tangent(on), [ux, uz] = Q.tangent(Q.project(px, pz).s);
+          merge = tx * ux + tz * uz > 0; // running the same way: they follow each other from here
+        }
+        const [x, z] = P.point(merge ? on : m);
+        zones.push({ P, a, b: merge ? on : b, x, z });
       }
+    };
+    paths.forEach((P, i) => {
+      for (const Q of paths.slice(i + 1)) {
+        if (trams.some((t) => t.paths.includes(P) && t.paths.includes(Q))) continue;
+        zonesOn(P, Q);
+        zonesOn(Q, P);
+      }
+    });
+    // zones close together are one junction, passed by one tram at a time; a tram waits before
+    // its first zone there, and the one passing lets go once its tail is out of its last
+    this.junctions = [];
+    this.passages = new Map(); // path -> [{ J, enter, exit }]
+    for (const zn of zones) {
+      let J = this.junctions.find((J) => Math.hypot(J.x - zn.x, J.z - zn.z) < 60);
+      if (!J) { J = { x: zn.x, z: zn.z, holder: null, queue: [] }; this.junctions.push(J); }
+      const list = this.passages.get(zn.P) ?? [];
+      let pass = list.find((p) => p.J === J);
+      if (!pass) { pass = { J, enter: Infinity, exit: -Infinity }; list.push(pass); }
+      pass.enter = Math.min(pass.enter, zn.a - 3);
+      pass.exit = Math.max(pass.exit, zn.b + tramL + 2);
+      this.passages.set(zn.P, list);
     }
   }
 
   update(dt, viewer) {
     const trams = this.trams;
-    for (const a of trams) {
+    const inPassage = (t, J, slack) => {
+      const pass = (this.passages.get(t.paths[t.track]) ?? []).find((p) => p.J === J);
+      return pass && t.s >= pass.enter - slack && t.s <= pass.exit;
+    };
+    for (const J of this.junctions) {
+      if (J.holder && !inPassage(J.holder, J, 0)) J.holder = null;
+      J.queue = J.queue.filter((t) => inPassage(t, J, 80));
+      // the one holding it, held up behind a tram that waits for it, hands it over (they share
+      // the track there, so they pass one after the other)
+      const b = J.holder?.blocker;
+      if (b && J.queue.includes(b)) { J.queue.splice(J.queue.indexOf(b), 1); J.holder = b; }
+    }
+    trams.forEach((a, ia) => {
       let vMax = Infinity;
-      for (const b of trams) {
-        if (a === b) continue;
+      a.blocker = null;
+      trams.forEach((b, ib) => {
+        if (a === b) return;
         const dx = b.position.x - a.position.x, dz = b.position.z - a.position.z;
-        if (dx * dx + dz * dz > 100 * 100 || b.dir[0] * a.dir[0] + b.dir[1] * a.dir[1] < 0.3) continue;
+        if (dx * dx + dz * dz > 100 * 100 || b.dir[0] * a.dir[0] + b.dir[1] * a.dir[1] < 0.3) return;
+        // position is the middle of the front section, so compare it with a's own middle
         const q = a.paths[a.track].project(b.position.x, b.position.z);
-        const ahead = q.s - a.s;
-        if (q.d < 1.5 && ahead > 0) vMax = Math.min(vMax, Math.max(0, (ahead - 32) * 0.5));
-      }
-      const P = a.paths[a.track];
-      for (const j of this.joins) {
-        const dA = j.sP - a.s;
-        if (j.P !== P || dA < 0 || dA > 150) continue;
-        trams.forEach((b, bi) => {
-          if (b === a || b.paths[b.track] !== j.Q) return;
-          const dB = j.sQ - b.s;
-          if (dB >= 0 && dB < 150 && (dA > dB || (dA === dB && trams.indexOf(a) > bi))) vMax = Math.min(vMax, Math.max(0, (dA - dB - 32) * 0.5));
-        });
+        const ahead = q.s - (a.s - a.secL / 2);
+        // within 2 m the order is not clear (where two routes start at nearly the same point):
+        // then the later one in the list waits
+        if (q.d < 1.5 && (Math.abs(ahead) < 2 ? ia > ib : ahead > 0)) {
+          const v = Math.max(0, (ahead - 32) * 0.5);
+          if (v < vMax) { vMax = v; a.blocker = b; }
+        }
+      });
+      // junctions: hold it to pass; otherwise queue and stop before it
+      for (const pass of this.passages.get(a.paths[a.track]) ?? []) {
+        const { J, enter, exit } = pass;
+        if (J.holder === a || a.s > exit || a.s < enter - 80) continue;
+        if (a.s > enter) { J.holder ??= a; continue; } // already in it (as placed at the start)
+        if (!J.queue.includes(a)) J.queue.push(a);
+        if (!J.holder && J.queue[0] === a) { J.holder = J.queue.shift(); continue; }
+        vMax = Math.min(vMax, Math.max(0, (enter - a.s) * 0.5));
       }
       a.update(dt, vMax);
       a.visible = Math.hypot(a.position.x - viewer.x, a.position.z - viewer.z) < this.hide;
-    }
+    });
     // only the trams in sight are drawn, packed at the start of each instanced mesh
     const shown = trams.filter((t) => t.visible);
     const sphere = this.parts[0]?.mesh.boundingSphere;
@@ -497,14 +601,28 @@ export class TramFleet {
       mesh.visible = shown.length > 0;
       mesh.count = shown.length;
       mesh.boundingSphere.copy(sphere);
+      const cells = mesh.geometry.attributes.signCell;
       shown.forEach((t, i) => {
         const sec = t[key];
         sec.updateMatrix();
         mesh.setMatrixAt(i, this._m.multiplyMatrices(sec.matrix, local));
+        const c = t.signs?.[t.track];
+        if (cells && c) cells.setXYZW(i, c.u0, c.v0, c.u1, c.v1);
       });
       mesh.instanceMatrix.needsUpdate = true;
+      if (cells) cells.needsUpdate = true;
     }
   }
+}
+
+/** The stretch of a polyline around its point nearest the start, cut where it gets `reach` out. */
+export function aroundStart(pts, reach) {
+  let k = 0;
+  pts.forEach((p, j) => { if (Math.hypot(p[0], p[1]) < Math.hypot(pts[k][0], pts[k][1])) k = j; });
+  let a = k, b = k;
+  while (a > 0 && Math.hypot(pts[a][0], pts[a][1]) < reach) a--;
+  while (b < pts.length - 1 && Math.hypot(pts[b][0], pts[b][1]) < reach) b++;
+  return pts.slice(a, b + 1);
 }
 
 /** Points of a path between arc lengths s0 and s1 (s0 > s1 runs backwards). */
@@ -548,13 +666,7 @@ export function tramLoops(chains, { near = 400, reach = 1300 } = {}) {
         pts = atEnd ? pts.concat(best.slice(1)) : best.reverse().concat(pts.slice(1));
       }
     }
-    // cut it where it first gets `reach` out on either side of its point nearest the start
-    let k = 0;
-    pts.forEach((p, j) => { if (Math.hypot(p[0], p[1]) < Math.hypot(pts[k][0], pts[k][1])) k = j; });
-    let a = k, b = k;
-    while (a > 0 && Math.hypot(pts[a][0], pts[a][1]) < reach) a--;
-    while (b < pts.length - 1 && Math.hypot(pts[b][0], pts[b][1]) < reach) b++;
-    return pts.slice(a, b + 1);
+    return aroundStart(pts, reach);
   }
 
   const loops = [];

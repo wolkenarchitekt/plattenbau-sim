@@ -82,7 +82,16 @@ async function boot() {
     else showToast('Landen', 'F: wieder abheben');
   };
   const onFlySpeed = (k) => showToast('Fluggeschwindigkeit', `×${k < 1 ? k.toFixed(2) : k.toFixed(1)}`);
-  const player = new Player({ renderer, camera, rig, scene, world, dom: renderer.domElement, onCycle: cycle, onToggleAudio: toggleAudio, onFly, onFlySpeed });
+  // tram lines: the BVB network of October 1984 or today's BVG lines
+  const linesBtn = document.getElementById('linesbtn');
+  const showLines = (era) => { linesBtn.textContent = era === 'today' ? 'Linien: heute' : 'Linien: 1984'; };
+  const toggleLines = () => {
+    const era = world.setTramEra(world.tramEra === 'today' ? '1984' : 'today');
+    showLines(era);
+    showToast(era === 'today' ? 'Straßenbahn heute' : 'Straßenbahn 1984', era === 'today' ? 'BVG-Linien von heute · L' : 'BVB-Linien, Oktober 1984 · L');
+  };
+  showLines(world.setTramEra(params.get('lines') === 'today' ? 'today' : '1984'));
+  const player = new Player({ renderer, camera, rig, scene, world, dom: renderer.domElement, onCycle: cycle, onToggleAudio: toggleAudio, onFly, onFlySpeed, onLines: toggleLines });
   atmosphere.listeners.push((p) => showToast(p.name, p.sub));
 
   const sp = world.spawn;
@@ -105,9 +114,9 @@ async function boot() {
     audio.init();
     if (!enginesAttached && audio.ctx) {
       audio.attachEngines(world.traffic.cars);
-      if (world.trams.length) {
+      if (world.allTrams.length) {
         audio.setTram(world.tramVoice); // the rumble follows the nearest tram
-        for (const tram of world.trams) tram.onBell = (p) => audio.tramBell(p);
+        for (const tram of world.allTrams) tram.onBell = (p) => audio.tramBell(p);
       }
       enginesAttached = true;
     }
@@ -133,6 +142,7 @@ async function boot() {
   });
   document.getElementById('todbtn').addEventListener('click', (e) => { e.stopPropagation(); e.currentTarget.blur(); cycle(); });
   flyBtn.addEventListener('click', (e) => { e.stopPropagation(); e.currentTarget.blur(); player.toggleFly(); });
+  linesBtn.addEventListener('click', (e) => { e.stopPropagation(); e.currentTarget.blur(); toggleLines(); });
 
   function resize() {
     if (renderer.xr.isPresenting) return;

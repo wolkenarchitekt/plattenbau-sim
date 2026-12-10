@@ -341,7 +341,7 @@ export function phoneBooth(ctx, x, z, ry) {
 }
 
 /** GDR stop sign: yellow disc with a green H. */
-export function stopSign(ctx, x, z, ry, label = 'hstop') {
+export function stopSign(ctx, x, z, ry, label = 'hstop', plate = ctx.signs.get('fahrplan')) {
   const { M } = ctx;
   put(ctx, M.galv, rodBetween(V(0, 0, 0), V(0, 2.55, 0), 0.035), x, 0, z, ry);
   const s = ctx.signs.get(label);
@@ -349,7 +349,6 @@ export function stopSign(ctx, x, z, ry, label = 'hstop') {
     const [ox, oz] = rot(0, side ? -0.03 : 0.03, ry);
     ctx.signQuad(s, V(x + ox, 2.6, z + oz), ry + side, 0.5, 0.5);
   }
-  const plate = ctx.signs.get('fahrplan');
   ctx.signQuad(plate, V(x + rot(0, 0.03, ry)[0], 1.7, z + rot(0, 0.03, ry)[1]), ry, 0.36, 0.5);
   circleCollider(ctx, x, z, 0.08);
 }

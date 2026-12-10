@@ -62,6 +62,7 @@ const data = {
   buildings: [], entrances: [], roads: [], rails: [], areas: [], barriers: [],
   nodes: { tree: [], lamp: [], bench: [], waste: [], bike: [], recycling: [], post: [], bus: [], tram: [], signal: [], crossing: [], playground: [], shop: [] },
   far: [],
+  lines: [],
 };
 
 // ------------------------------------------------------------------------------ ways
@@ -188,8 +189,43 @@ for (const e of far) {
   data.far.push([r1(r.cx), r1(r.cz), r1(r.len), r1(r.wid), Math.round(r.ang * 1000) / 1000, lv]);
 }
 
+// ------------------------------------------------------------------------------ tram lines
+// Today's tram lines from the route relations: line number, termini, colour and the tracks in
+// the order the tram runs them, kept where they pass within KEEP_LINES of the origin.
+const KEEP_LINES = 1600;
+const routesFile = path.join(cache, 'routes.json');
+if (fs.existsSync(routesFile)) {
+  const els = JSON.parse(fs.readFileSync(routesFile, 'utf8')).elements;
+  const geom = new Map(els.filter((e) => e.type === 'way' && e.geometry).map((w) => [w.id, w.geometry.map(XY)]));
+  const d2 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  for (const rel of els.filter((e) => e.type === 'relation')) {
+    const segs = rel.members.filter((m) => m.type === 'way' && ['', 'forward', 'backward'].includes(m.role) && geom.has(m.ref)).map((m) => geom.get(m.ref).slice());
+    if (!segs.length) continue;
+    // join the member ways in order, each turned to run on from the one before
+    let pts = segs[0];
+    if (segs.length > 1) {
+      const nx = segs[1], near = (p) => Math.min(d2(p, nx[0]), d2(p, nx[nx.length - 1]));
+      if (near(pts[0]) < near(pts[pts.length - 1])) pts.reverse();
+    }
+    for (const s of segs.slice(1)) {
+      const end = pts[pts.length - 1];
+      if (d2(s[s.length - 1], end) < d2(s[0], end)) s.reverse();
+      pts = pts.concat(s.slice(1));
+    }
+    // the stretch around its point nearest the origin, out to KEEP_LINES either way
+    let k = 0;
+    pts.forEach((p, j) => { if (Math.hypot(...p) < Math.hypot(...pts[k])) k = j; });
+    if (Math.hypot(...pts[k]) > KEEP_LINES) continue;
+    let a = k, b = k;
+    while (a > 0 && Math.hypot(...pts[a]) < KEEP_LINES) a--;
+    while (b < pts.length - 1 && Math.hypot(...pts[b]) < KEEP_LINES) b++;
+    const t = rel.tags;
+    data.lines.push({ ref: t.ref ?? '', from: t.from ?? '', to: t.to ?? '', colour: t.colour, p: flat(pts.slice(a, b + 1).map(([x, z]) => [r1(x), r1(z)])) });
+  }
+}
+
 fs.mkdirSync(path.dirname(out), { recursive: true });
 const json = JSON.stringify(data);
 fs.writeFileSync(out, json);
 const c = (k) => data[k].length;
-console.log(`map.json ${(json.length / 1024).toFixed(0)} kB: ${c('buildings')} buildings, ${c('roads')} roads, ${c('rails')} rails, ${c('areas')} areas, ${c('barriers')} barriers, ${c('entrances')} entrances, ${data.nodes.tree.length} trees, ${data.nodes.lamp.length} lamps, ${c('far')} far blocks`);
+console.log(`map.json ${(json.length / 1024).toFixed(0)} kB: ${c('buildings')} buildings, ${c('roads')} roads, ${c('rails')} rails, ${c('areas')} areas, ${c('barriers')} barriers, ${c('entrances')} entrances, ${data.nodes.tree.length} trees, ${data.nodes.lamp.length} lamps, ${c('far')} far blocks, ${c('lines')} tram lines`);

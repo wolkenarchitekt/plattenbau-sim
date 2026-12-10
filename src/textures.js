@@ -1591,10 +1591,25 @@ class SignAtlas {
     ctx.clip();
     draw(ctx, w, h);
     ctx.restore();
-    const r = { u0: x / this.w, u1: (x + w) / this.w, v0: 1 - (y + h) / this.h, v1: 1 - y / this.h };
+    const r = { u0: x / this.w, u1: (x + w) / this.w, v0: 1 - (y + h) / this.h, v1: 1 - y / this.h, px: { x, y, w, h } };
     this.items.set(name, r);
     this.texture.needsUpdate = true;
     return r;
+  }
+  /** Paint a cell again (same place, same size), e.g. when what a sign says changes. */
+  repaint(name, draw) {
+    const r = this.items.get(name);
+    if (!r) return;
+    const { x, y, w, h } = r.px, ctx = this.ctx;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.beginPath();
+    ctx.rect(0, 0, w, h);
+    ctx.clip();
+    ctx.clearRect(0, 0, w, h);
+    draw(ctx, w, h);
+    ctx.restore();
+    this.texture.needsUpdate = true;
   }
 }
 

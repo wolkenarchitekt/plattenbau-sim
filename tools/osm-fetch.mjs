@@ -43,6 +43,16 @@ const far = `[out:json][timeout:180];
 );
 out tags geom;`;
 
+// today's tram lines: route relations (line number, termini, stops and tracks in order) and
+// the stop positions they list, so the trams can carry real numbers and destinations
+const routes = `[out:json][timeout:120];
+relation["type"="route"]["route"="tram"]${A(1500)}->.r;
+.r out body;
+node(r.r)->.n;
+.n out body;
+way(r.r)->.w;
+.w out ids geom;`;
+
 async function query(name, q) {
   const file = path.join(dir, name + '.json');
   if (fs.existsSync(file) && !process.argv.includes('--refresh')) { console.log(name, 'cached'); return; }
@@ -67,4 +77,5 @@ async function query(name, q) {
 
 await query('near', near);
 await query('far', far);
+await query('routes', routes);
 fs.writeFileSync(path.join(dir, 'origin.json'), JSON.stringify({ lat, lon }));

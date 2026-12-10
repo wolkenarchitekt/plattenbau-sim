@@ -60,7 +60,7 @@ const _fwd = new THREE.Vector3(), _right = new THREE.Vector3(), _want = new THRE
 const _up = new THREE.Vector3(0, 1, 0);
 
 export class Player {
-  constructor({ renderer, camera, rig, scene, world, dom, onCycle, onToggleAudio, onFly, onFlySpeed }) {
+  constructor({ renderer, camera, rig, scene, world, dom, onCycle, onToggleAudio, onFly, onFlySpeed, onLines }) {
     this.renderer = renderer;
     this.camera = camera;
     this.rig = rig;
@@ -75,6 +75,7 @@ export class Player {
     this.moved = 0; // metres walked, for footsteps
     this.onCycle = onCycle;
     this.onToggleAudio = onToggleAudio;
+    this.onLines = onLines;
     this.onFly = onFly;
     this.onFlySpeed = onFlySpeed;
     this.touch = { move: null, look: null, mx: 0, my: 0 };
@@ -98,6 +99,7 @@ export class Player {
       if (e.code === 'KeyT') this.onCycle?.();
       if (e.code === 'KeyM') this.onToggleAudio?.();
       if (e.code === 'KeyF') this.toggleFly();
+      if (e.code === 'KeyL') this.onLines?.();
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
     window.addEventListener('blur', () => this.keys.clear());

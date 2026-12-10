@@ -61,11 +61,14 @@ switched on once: Settings → Pages → Build and deployment → Source: **GitH
   and fruit trees.
 - **Street life**: Trabant 601, Wartburg 353 and Lada with GDR number plates parked in the real
   car parks. Traffic follows the main roads, stops at the mapped traffic lights and for you.
-  Cream and red Tatra KT4D trams run the real tracks: on Bruno-Leuschner-Straße past the
-  estate one comes about every 100 seconds each way, on the two lines further out every few
-  minutes. They bend through the curves, stop at the stops, ring their bells, keep their
-  distance where lines share a track and give way at junctions. The pedestrian lights show the
-  Ampelmännchen.
+  Cream and red Tatra KT4D trams run the real lines with their numbers and destinations on
+  the blinds: the BVB network of October 1984 (11, 11E, 18 and 18E past the estate on
+  Bruno-Leuschner-Straße, 12 and 14 on Lea-Grundig-Straße) or, press L, today's BVG lines
+  (M6, M8, 16 and 18, on a matrix display). On Bruno-Leuschner-Straße one comes about every
+  minute each way. They follow each line's route through the junctions, bend through the
+  curves, stop at the stops, ring their bells, keep their distance where lines share a track and
+  give way at junctions. The timetable plates at the stops list the lines that call there. The
+  pedestrian lights show the Ampelmännchen.
 - **Courtyards**: playgrounds where OSM has them (rocket climbing frame, sandbox, swings, seesaw),
   carpet-beating racks (and someone using them), laundry poles, ping-pong tables, bin shelters,
   hexagonal Waschbeton planters, mushroom lamps, benches and bottle banks at their mapped spots.
@@ -82,6 +85,15 @@ Landsberger Allee is shown as Leninallee. Buildings that went up after 1990 are 
 so the largest supermarket becomes the Kaufhalle and the other shops get HO signs. The
 Fernsehturm and the chimneys are drawn about 1.5 times their true angular size; true to
 scale they would be a few pixels wide.
+
+The 1984 tram lines and their termini are from the
+[Berliner Linienchronik](https://www.berliner-linienchronik.de/strassenbahn-ost-1984.html)
+(timetable from 1 April 1984) and, for the peak-hour lines 11E and 18E,
+[berlin-straba.de](https://berlin-straba.de/geschichte/1980-1989.html). They run over today's
+tracks. The track along Leninallee east of Bruno-Leuschner-Straße to the Marzahn depot only
+opened on 1 April 1985, so in 1984 no tram runs there. Today's lines come from the OpenStreetMap
+route relations. Both networks run trams much more often than the real timetables (every 10 to
+20 minutes), so that one is nearly always in sight.
 
 ## Run
 
@@ -120,6 +132,7 @@ internet access the first time.
 | Mouse wheel            | Flying: speed ×0.25 … ×4                        |
 | T or the button        | Next time of day                                |
 | M                      | Sound on/off                                    |
+| L or the button        | Tram lines: 1984 or today                       |
 | Left stick (Quest)     | Walk; flying: fly where you look (grip or stick click: faster) |
 | Right stick            | Snap turn 30°; flying: up / down climbs and sinks |
 | Right stick click      | Fly / land                                      |
@@ -144,6 +157,7 @@ switches flying on and off, and the view direction steers the height.
 | `fly=40`             | Start flying, this many metres above the ground                |
 | `quality=low/high`   | Force the Quest profile (2k shadows, fewer tufts) or full quality |
 | `fps`                | Frame rate, draw calls and triangles in the corner             |
+| `lines=today`        | Start with today's tram lines instead of those of 1984         |
 
 The Quest browser gets the low profile automatically.
 
@@ -161,7 +175,8 @@ The Quest browser gets the low profile automatically.
 | `textures.js`     | Canvas painters for every texture, normal maps from height fields            |
 | `props.js`        | Lamps, benches, playgrounds, carpet racks, bins, post boxes, fences …       |
 | `vegetation.js`   | Procedural trees (linden, maple, birch, poplar, shrubs) and grass tufts      |
-| `vehicles.js`     | Car models from extruded side profiles, traffic, and the tram lines with their articulated trams |
+| `vehicles.js`     | Car models from extruded side profiles, traffic, the articulated trams and their routes |
+| `tramlines.js`    | The two tram networks: the 1984 lines and today's (from the map), routed through the scene |
 | `landmarks.js`    | Far blocks from OSM footprints, Fernsehturm, chimneys and smoke              |
 | `sky.js`          | Sky dome, time-of-day presets, sun shadows that follow you, PMREM lighting   |
 | `player.js`       | Desktop, touch and XR walking and flying; collisions with wall heights, roofs you can stand on |
@@ -181,12 +196,15 @@ The map is built offline and shipped as `src/data/map.json`. To rebuild it, or t
 somewhere else:
 
 ```sh
-node tools/osm-fetch.mjs 52.5476 13.5639   # downloads from the Overpass API into tools/osm-cache/
+node tools/osm-fetch.mjs 52.5476 13.5639   # downloads from the Overpass API into tools/osm-cache/ (map and tram routes)
 node tools/osm-build.mjs                    # writes src/data/map.json
 ```
 
 Add `--refresh` to the fetch to download again. The generators expect a Plattenbau area, but
 anything with buildings, roads and trees will build.
+
+The 1984 tram lines in `src/tramlines.js` are written for this place. Elsewhere only today's
+lines run, from the route relations the fetch downloads.
 
 ## Screenshots without a browser window
 
