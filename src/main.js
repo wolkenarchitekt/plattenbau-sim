@@ -91,7 +91,9 @@ async function boot() {
     showToast(era === 'today' ? 'Straßenbahn heute' : 'Straßenbahn 1984', era === 'today' ? 'BVG-Linien von heute · L' : 'BVB-Linien, Oktober 1984 · L');
   };
   showLines(world.setTramEra(params.get('lines') === 'today' ? 'today' : '1984'));
-  const player = new Player({ renderer, camera, rig, scene, world, dom: renderer.domElement, onCycle: cycle, onToggleAudio: toggleAudio, onFly, onFlySpeed, onLines: toggleLines });
+  // walking and hurrying speed in m/s (?walk=2.25&run=6.3); left out or not a number: the defaults
+  const speed = (k) => { const v = Number(params.get(k)); return params.has(k) && v > 0 ? Math.min(v, 30) : undefined; };
+  const player = new Player({ renderer, camera, rig, scene, world, dom: renderer.domElement, onCycle: cycle, onToggleAudio: toggleAudio, onFly, onFlySpeed, onLines: toggleLines, walk: speed('walk'), run: speed('run') });
   world.onSwap = () => player.refreshWorld(); // the world rebuilds the detail around you as you move
   atmosphere.listeners.push((p) => showToast(p.name, p.sub));
 
@@ -180,7 +182,7 @@ async function boot() {
     const s = atmosphere.state;
     renderer.getDrawingBufferSize(_db);
     world.setLights(s.lamps, s.night, s.fog, _db.y / 2, player.altitude);
-    if (player.moved > 0.72) { player.moved = 0; if (player.speed > 0.4) audio.step(); }
+    if (player.moved > player.stride) { player.moved = 0; if (player.speed > 0.4) audio.step(); }
     const alt = player.altitude;
     audio.update(dt, viewCam, {
       day: 1 - s.night, carpetPos: world.carpetPos,

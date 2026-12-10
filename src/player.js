@@ -8,6 +8,9 @@ const RADIUS = 0.28;
 const BOUND = 420;
 const STEP = 0.45; // highest ledge you step up onto
 const LOW_TOP = 2.6; // height of colliders that don't say (fences, posts, parked cars, trunks)
+// walking, metres per second: walk, and hurry (Shift or grip). The URL's walk= and run= replace
+// them, in VR too.
+const WALK = { walk: 2.25, run: 6.3, xrWalk: 2.4, xrRun: 4.8 };
 // flying: metres per second, and how quickly the velocity follows the controls
 const FLY = { speed: 9, fast: 32, xrSpeed: 6, xrFast: 20, accel: 2.6 };
 
@@ -60,7 +63,9 @@ const _fwd = new THREE.Vector3(), _right = new THREE.Vector3(), _want = new THRE
 const _up = new THREE.Vector3(0, 1, 0);
 
 export class Player {
-  constructor({ renderer, camera, rig, scene, world, dom, onCycle, onToggleAudio, onFly, onFlySpeed, onLines }) {
+  /** walk, run: walking and hurrying speed in m/s, instead of the defaults (WALK). */
+  constructor({ renderer, camera, rig, scene, world, dom, onCycle, onToggleAudio, onFly, onFlySpeed, onLines, walk, run }) {
+    this.speeds = { walk: walk ?? WALK.walk, run: run ?? WALK.run, xrWalk: walk ?? WALK.xrWalk, xrRun: run ?? WALK.xrRun };
     this.renderer = renderer;
     this.camera = camera;
     this.rig = rig;
@@ -303,13 +308,14 @@ export class Player {
       this.fly(dt, p, p.x, p.z);
     } else {
       const len = Math.hypot(fx, fz);
-      const target = len > 0.05 ? (run ? 4.2 : 1.5) : 0;
+      const target = len > 0.05 ? (run ? this.speeds.run : this.speeds.walk) : 0;
       this.speed += (target - this.speed) * Math.min(1, dt * 6);
       if (len > 1) { fx /= len; fz /= len; }
       const dx = (fx * c + fz * s) * this.speed * dt, dz = (-fx * s + fz * c) * this.speed * dt;
-      const [nx, nz] = this.collide(p.x + dx, p.z + dz, this.groundY, [p.x, p.z]);
+      const [nx, nz] = this.walkBy(p.x, p.z, dx, dz);
       const moved = Math.hypot(nx - p.x, nz - p.z);
-      if (this.groundY - this.floorAt(nx, nz, this.groundY) < 0.3) { this.moved += moved; this.bob += moved * 4.2; }
+      // the head dips once a step
+      if (this.groundY - this.floorAt(nx, nz, this.groundY) < 0.3) { this.moved += moved; this.bob += (moved / this.stride) * Math.PI; }
       p.x = nx; p.z = nz;
       p.y = this.followGround(nx, nz, dt);
       this.airSpeed = 0;
@@ -321,6 +327,23 @@ export class Player {
    * One flying step towards the velocity in _want. (hx, hz) is where the body is (the head
    * in VR); the rig moves by the same amount.
    */
+  /** Walk from x, z by dx, dz, in substeps short enough not to pass through a wall at any speed. */
+  walkBy(x, z, dx, dz) {
+    const n = Math.max(1, Math.min(48, Math.ceil(Math.hypot(dx, dz) / (RADIUS * 0.7))));
+    let nx = x, nz = z;
+    for (let i = 0; i < n; i++) [nx, nz] = this.collide(nx + dx / n, nz + dz / n, this.groundY, [x, z]);
+    return [nx, nz];
+  }
+
+  /**
+   * Length of a step at the current speed, for footsteps and head bob: longer strides when
+   * hurrying, about two steps a second walking and three running.
+   */
+  get stride() {
+    const v = Math.max(1, this.speed);
+    return v / (1.75 + 0.2 * v);
+  }
+
   fly(dt, rigPos, hx, hz) {
     const brake = _want.lengthSq() < this.vel.lengthSq();
     this.vel.lerp(_want, Math.min(1, dt * (brake ? FLY.accel * 1.6 : FLY.accel)));
@@ -384,9 +407,9 @@ export class Player {
       this.speed = 0;
     } else {
       if (gain > 0) {
-        const sp = (run ? 3.2 : 1.6) * gain;
+        const sp = (run ? this.speeds.xrRun : this.speeds.xrWalk) * gain;
         const d = new THREE.Vector3().addScaledVector(fwd, -moveY / mag).addScaledVector(right, moveX / mag).multiplyScalar(sp * dt);
-        const [nx, nz] = this.collide(head.x + d.x, head.z + d.z, this.groundY, [head.x, head.z]);
+        const [nx, nz] = this.walkBy(head.x, head.z, d.x, d.z);
         this.rig.position.x += nx - head.x;
         this.rig.position.z += nz - head.z;
         moved = Math.hypot(nx - head.x, nz - head.z);

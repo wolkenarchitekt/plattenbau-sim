@@ -163,8 +163,11 @@ switches flying on and off, and the view direction steers the height.
 | `quality=low/high`   | Force the Quest profile (2k shadows, fewer tufts) or full quality |
 | `fps`                | Frame rate, draw calls and triangles in the corner             |
 | `lines=today`        | Start with today's tram lines instead of those of 1984         |
+| `walk=2.25`          | Walking speed in m/s (default 2.25, in VR 2.4)                 |
+| `run=6.3`            | Speed when you hurry (Shift, grip), in m/s (default 6.3, in VR 4.8) |
 
-The Quest browser gets the low profile automatically.
+The Quest browser gets the low profile automatically. `walk` and `run` apply in VR too, for
+example `?walk=1.6&run=3.2` for gentler speeds in the headset.
 
 ## How it is built
 
