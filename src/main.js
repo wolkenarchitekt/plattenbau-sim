@@ -64,7 +64,7 @@ async function boot() {
   const atmosphere = new Atmosphere({ renderer, scene, env, M, quality });
   setStatus('Plattenbauten montieren …');
   await yieldFrame();
-  const world = buildWorld({ scene, T, M, env, quality, onProgress: (s) => setStatus(s + ' …') });
+  const world = buildWorld({ scene, T, M, env, quality, renderer, onProgress: (s) => setStatus(s + ' …') });
   const audio = new Ambience();
 
   const cycle = () => atmosphere.next();
@@ -92,6 +92,7 @@ async function boot() {
   };
   showLines(world.setTramEra(params.get('lines') === 'today' ? 'today' : '1984'));
   const player = new Player({ renderer, camera, rig, scene, world, dom: renderer.domElement, onCycle: cycle, onToggleAudio: toggleAudio, onFly, onFlySpeed, onLines: toggleLines });
+  world.onSwap = () => player.refreshWorld(); // the world rebuilds the detail around you as you move
   atmosphere.listeners.push((p) => showToast(p.name, p.sub));
 
   const sp = world.spawn;

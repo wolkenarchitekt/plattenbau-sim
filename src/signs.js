@@ -93,9 +93,34 @@ export class Signs {
     });
   }
 
+  /**
+   * The world is rebuilt as you move (world.js); each build is a generation. Street name and
+   * house number plates are made on demand, and when the atlas is full, a plate that neither
+   * the area on show nor the one being built uses is painted over for the new one.
+   */
+  beginArea() { this.generation = (this.generation ?? 0) + 1; return this.generation; }
+  /** A plate is in use again (by a building kept from the previous build). */
+  touch(name) { if (this.used?.has(name)) this.used.set(name, this.generation ?? 0); }
+
+  onDemand(name, w, h, draw) {
+    this.used ??= new Map();
+    const gen = this.generation ?? 0;
+    if (!this.atlas.items.has(name) && !this.atlas.hasRoom(w, h)) {
+      // free the plates longest unused (by neither the area on show nor the one being built)
+      const old = [...this.used].filter(([n, g]) => g <= gen - 2 && this.atlas.items.has(n)).sort((a, b) => a[1] - b[1]);
+      for (const [n] of old) {
+        this.atlas.free(n);
+        this.used.delete(n);
+        if (this.atlas.hasRoom(w, h)) break;
+      }
+    }
+    this.used.set(name, gen);
+    return this.atlas.add(name, w, h, draw);
+  }
+
   /** Street name plate (white, black letters and border), created on demand. */
   street(s) {
-    return this.atlas.add('street:' + s, 384, 72, (c, w, h) => {
+    return this.onDemand('street:' + s, 384, 72, (c, w, h) => {
       c.fillStyle = '#f5f3ea'; c.fillRect(0, 0, w, h);
       c.strokeStyle = '#111'; c.lineWidth = 5; c.strokeRect(4, 4, w - 8, h - 8);
       c.fillStyle = '#111'; c.textAlign = 'center'; c.textBaseline = 'middle';
@@ -143,7 +168,7 @@ export class Signs {
     if (name.startsWith('street:')) return this.street(name.slice(7));
     if (name.startsWith('nr')) {
       const n = name.slice(2);
-      return this.atlas.add(name, 96, 72, (c, w, h) => {
+      return this.onDemand(name, 96, 72, (c, w, h) => {
         c.fillStyle = '#1f3f7a'; roundRect(c, 3, 3, w - 6, h - 6, 8); c.fill();
         c.strokeStyle = '#f4f1e8'; c.lineWidth = 4; roundRect(c, 9, 9, w - 18, h - 18, 5); c.stroke();
         c.fillStyle = '#f4f1e8'; c.textAlign = 'center'; c.textBaseline = 'middle';

@@ -430,6 +430,14 @@ export class WindowSystem {
   }
 
   build(scene) {
+    const steps = this.buildSteps(scene);
+    let r = steps.next();
+    while (!r.done) r = steps.next();
+    return r.value;
+  }
+
+  /** build() in steps, yielding in between (for building while the scene runs). */
+  *buildSteps(scene) {
     const { tex, env } = this;
     const frameMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.55, metalness: 0.0 });
     const sillMat = new THREE.MeshStandardMaterial({ color: 0x9c9c98, roughness: 0.4, metalness: 0.55 });
@@ -439,12 +447,17 @@ export class WindowSystem {
       const framed = list.filter((it) => !it.flat);
       if (!framed.length) continue;
       const fm = new THREE.InstancedMesh(frameGeometry(WINDOW_TYPES[type]), frameMat, framed.length);
-      framed.forEach((it, i) => { fm.setMatrixAt(i, it.matrix); fm.setColorAt(i, it.frame); });
+      for (let i = 0; i < framed.length; i++) {
+        fm.setMatrixAt(i, framed[i].matrix);
+        fm.setColorAt(i, framed[i].frame);
+        if (i % 1500 === 1499) yield;
+      }
       fm.receiveShadow = true;
       fm.castShadow = false;
       fm.computeBoundingSphere();
       scene.add(fm);
       meshes.push(fm);
+      yield;
     }
     // glass: a single instanced mesh for every window in the estate
     const all = [];
@@ -454,14 +467,17 @@ export class WindowSystem {
     const sizeSeed = new Float32Array(n * 4), shape = new Float32Array(n * 4), room = new Float32Array(n * 4), frames = new Float32Array(n * 3);
     const glass = new THREE.InstancedMesh(gg, null, n);
     const sc = new THREE.Matrix4();
-    all.forEach(([t, it], i) => {
+    for (let i = 0; i < n; i++) {
+      const [t, it] = all[i];
       const { fw } = frameMetrics(t);
       sizeSeed.set([t.w, t.h, it.seed, t.kind], i * 4);
       shape.set([t.mull[0] != null ? t.mull[0] * t.w : -1, t.mull[1] != null ? t.mull[1] * t.w : -1, t.transom || -1, fw], i * 4);
       room.set([t.room[0], t.room[1], -(t.sill + t.h / 2), t.roomH ?? 2.62], i * 4);
       frames.set([it.frame.r, it.frame.g, it.frame.b], i * 3);
       glass.setMatrixAt(i, sc.makeScale(t.w, t.h, 1).premultiply(it.matrix));
-    });
+      if (i % 1500 === 1499) yield;
+    }
+    yield;
     gg.setAttribute('aSizeSeed', new THREE.InstancedBufferAttribute(sizeSeed, 4));
     gg.setAttribute('aShape', new THREE.InstancedBufferAttribute(shape, 4));
     gg.setAttribute('aRoom', new THREE.InstancedBufferAttribute(room, 4));
@@ -481,13 +497,14 @@ export class WindowSystem {
     scene.add(glass);
     meshes.push(glass);
     this.glassMats = [glass.material];
+    yield;
     if (this.sills.length) {
       const sillGeo = new THREE.BufferGeometry();
       sillGeo.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, 0.5, -0.5, 0.5, 0.5, -0.5, 0.5, 0.5, 0.5, -0.5, 0.5, 0.5, -0.5, -0.5, 0.5, 0.5, -0.5, 0.5, 0.5, 0.5, 0.5, -0.5, 0.5, 0.5], 3));
       sillGeo.setAttribute('normal', new THREE.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1], 3));
       sillGeo.setIndex([0, 3, 2, 0, 2, 1, 4, 5, 6, 4, 6, 7]);
       const sm = new THREE.InstancedMesh(sillGeo, sillMat, this.sills.length);
-      this.sills.forEach((m, i) => sm.setMatrixAt(i, m));
+      for (let i = 0; i < this.sills.length; i++) { sm.setMatrixAt(i, this.sills[i]); if (i % 5000 === 4999) yield; }
       sm.receiveShadow = true;
       sm.castShadow = false;
       sm.computeBoundingSphere();
@@ -500,7 +517,7 @@ export class WindowSystem {
         polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
       });
       const st = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), mat, this.streaks.length);
-      this.streaks.forEach((m, i) => st.setMatrixAt(i, m));
+      for (let i = 0; i < this.streaks.length; i++) { st.setMatrixAt(i, this.streaks[i]); if (i % 5000 === 4999) yield; }
       st.computeBoundingSphere();
       st.renderOrder = 1;
       scene.add(st);

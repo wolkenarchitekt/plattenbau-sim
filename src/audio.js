@@ -98,10 +98,15 @@ export class Ambience {
   }
 
   /** Two-stroke engine voices for the moving cars (created lazily). */
-  attachEngines(cars) {
+  /**
+   * Engine sounds for the moving cars: a few voices that always follow the nearest cars (there
+   * are over a hundred across the map, most of them far away).
+   */
+  attachEngines(cars, voices = 12) {
     if (!this.ctx) return;
     const ctx = this.ctx;
-    for (const car of cars) {
+    this.allCars = cars;
+    for (const car of cars.slice(0, voices)) {
       const osc = ctx.createOscillator();
       osc.type = 'sawtooth';
       const lfo = ctx.createOscillator();
@@ -242,6 +247,17 @@ export class Ambience {
     this.leafGain.gain.setTargetAtTime(gust * 0.22 * leaves, t, 0.5);
     this.humGain.gain.setTargetAtTime(0.12 + 0.08 * day, t, 1);
 
+    // hand the engine voices to the nearest cars (a voice that changes car fades out first)
+    if (this.allCars && this.engines.length) {
+      this.nextAssign = (this.nextAssign ?? 0) - dt;
+      if (this.nextAssign <= 0) {
+        this.nextAssign = 0.5;
+        const lp = listener.getWorldPosition(_p);
+        const near = this.allCars.map((c) => [c, (c.x - lp.x) ** 2 + (c.z - lp.z) ** 2]).sort((a, b) => a[1] - b[1]).slice(0, this.engines.length).map(([c]) => c);
+        const free = this.engines.filter((e) => !near.includes(e.car));
+        for (const car of near) if (!this.engines.some((e) => e.car === car)) { const e = free.pop(); if (e) { e.car = car; e.g.gain.setValueAtTime(0, t); } }
+      }
+    }
     for (const e of this.engines) {
       const v = e.car.v ?? 0;
       const rpm = 40 + v * 4.5;

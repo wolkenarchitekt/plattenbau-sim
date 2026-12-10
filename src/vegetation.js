@@ -26,6 +26,18 @@ function tube(p0, p1, r0, r1, seg = 6) {
   return g;
 }
 
+// tree models are made once and shared by every area the world builds (see world.js)
+const treeCache = new Map();
+function sharedTree(kind, seed, lite = false) {
+  const key = `${kind}:${seed}:${lite}`;
+  if (!treeCache.has(key)) {
+    const t = makeTree(kind, seed, lite);
+    for (const g of [t.leaves, t.wood]) if (g) g.userData.shared = true;
+    treeCache.set(key, t);
+  }
+  return treeCache.get(key);
+}
+
 function makeTree(kind, seed, lite = false) {
   const sp = { ...SPECIES[kind] };
   // the distant model has no branches and fewer, bigger cards spread through the whole crown
@@ -129,8 +141,8 @@ export class Vegetation {
       if (!list.length) continue;
       // three variants per species, instances spread across them
       const nv = kind === 'shrub' ? 1 : this.variants;
-      const variants = Array.from({ length: nv }, (_, i) => [makeTree(kind, 1000 + i * 77 + kind.length * 13), i, false]);
-      if (kind !== 'shrub' && list.some((t) => t.lite)) variants.push([makeTree(kind, 999 + kind.length, true), -1, true]);
+      const variants = Array.from({ length: nv }, (_, i) => [sharedTree(kind, 1000 + i * 77 + kind.length * 13), i, false]);
+      if (kind !== 'shrub' && list.some((t) => t.lite)) variants.push([sharedTree(kind, 999 + kind.length, true), -1, true]);
       const near = list.filter((t) => !t.lite);
       variants.forEach(([v, vi, lite]) => {
         const inst = lite ? list.filter((t) => t.lite) : near.filter((_, i) => i % nv === vi);

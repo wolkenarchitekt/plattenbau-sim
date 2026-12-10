@@ -2,7 +2,9 @@
 
 A Three.js WebXR walk through a real East Berlin housing estate in October 1984: the blocks
 around 52.5476 N, 13.5639 E in Marzahn, between Raoul-Wallenberg-Straße (in 1984:
-Bruno-Leuschner-Straße), Oppermannstraße and the old village. The map (every building
+Bruno-Leuschner-Straße), Oppermannstraße and the old village, and the town around them for
+about 2 km in every direction. You can walk a kilometre out from the start and fly 1.4 km;
+the detail is built around wherever you are. The map (every building
 footprint, entrance, road, footpath, tram track, car park, playground, street tree, lamp
 and bench) comes from OpenStreetMap. Everything you see is procedural: the concrete panels,
 aggregate, tiles, render, roof tiles, asphalt, paving slabs, lawn, bark, leaves, net curtains,
@@ -72,8 +74,9 @@ switched on once: Settings → Pages → Build and deployment → Source: **GitH
 - **Courtyards**: playgrounds where OSM has them (rocket climbing frame, sandbox, swings, seesaw),
   carpet-beating racks (and someone using them), laundry poles, ping-pong tables, bin shelters,
   hexagonal Waschbeton planters, mushroom lamps, benches and bottle banks at their mapped spots.
-- **Around it**: the real surrounding high-rises out to 3 km, the Fernsehturm on its true
-  bearing, the Klingenberg power station chimneys with brown-coal smoke.
+- **Around it**: the real high-rises further out, as plain blocks to 3 km from where you are
+  (2.2 km on the Quest), the Fernsehturm and the Klingenberg power station chimneys with
+  brown-coal smoke, each on its true bearing from wherever you stand.
 - **Time of day**: autumn afternoon, grey morning, dusk and night, blended smoothly.
   Sodium and mercury lamps, lit windows across the whole estate, stars.
 
@@ -82,7 +85,8 @@ switched on once: Settings → Pages → Build and deployment → Source: **GitH
 The layout is today's OpenStreetMap, dressed as 1984. Street signs use the GDR names where
 OSM records them as `old_name` (Bruno-Leuschner-Straße, Otto-Buchwitz-Straße), and
 Landsberger Allee is shown as Leninallee. Buildings that went up after 1990 are still there,
-so the largest supermarket becomes the Kaufhalle and the other shops get HO signs. The
+so the large supermarkets become Kaufhallen (one per neighbourhood) and the other shops get
+HO signs. The
 Fernsehturm and the chimneys are drawn about 1.5 times their true angular size; true to
 scale they would be a few pixels wide.
 
@@ -144,7 +148,8 @@ internet access the first time.
 Flying keeps the walls: you can't pass through a building, only over it. Sink onto a roof and
 you land on it. Switch flying off there and you walk around the roof between the machine rooms,
 and its edge stops you. Switch it off in mid-air and you glide down to whatever is below. You
-can fly up to 160 m high and 430 m (330 m on the Quest) from the start. Higher up the shadows
+can fly up to 160 m high and 1.4 km (1.1 km on the Quest) from the start; you can walk 1 km
+(820 m) out. Higher up the shadows
 reach further and the far skyline fades into the haze. On a phone, the Fliegen button
 switches flying on and off, and the view direction steers the height.
 
@@ -166,7 +171,7 @@ The Quest browser gets the low profile automatically.
 | File              | What it does                                                                 |
 | ----------------- | ---------------------------------------------------------------------------- |
 | `data/map.json`   | The map: OSM data in metres around the start point (built by `tools/osm-build.mjs`) |
-| `world.js`        | Builds the scene from the map: roads, surfaces, buildings, furniture, trees, traffic |
+| `world.js`        | Builds the scene from the map around wherever you are (roads, surfaces, buildings, furniture, trees), and the traffic, trams and skyline |
 | `plattenbau.js`   | WBS 70 generator that wraps any footprint: bays, panels with reveals, loggias, entrances, roof |
 | `houses.js`       | Village houses with pitched roofs, garage rows, sheds, single-storey shops |
 | `roads.js`        | Road and path ribbons, kerbs, lane markings, zebra crossings, tram tracks   |
@@ -182,13 +187,22 @@ The Quest browser gets the low profile automatically.
 | `player.js`       | Desktop, touch and XR walking and flying; collisions with wall heights, roofs you can stand on |
 | `audio.js`        | Wind, city hum, sparrows, two-stroke engines, tram, carpet beating, footsteps |
 
-Detail falls off with distance from the start point. Buildings within about 230 m (160 m on
+Detail falls off with distance from wherever you are. Buildings within about 230 m (160 m on
 the Quest) have real window openings, frames and sills. Out to 620 m (450 m) the windows are
-painted onto the panels by the same shader. Beyond that, the real footprints stand as simple
-textured blocks out to 3 km. You can walk within 330 m (260 m) of the start. Static geometry
-is merged per material, and the heavy facade materials are split into 200 m chunks so shadows
-and the view frustum can cull them. Windows, trees, cars, sleepers, antennas and loggia clutter
-are instanced.
+painted onto the panels by the same shader, and roads and areas reach 790 m. Beyond that, the
+real high-rises stand as simple textured blocks (one instanced mesh for all of them). Static
+geometry is merged per material, and the heavy facade materials are split into 200 m chunks
+so shadows and the view frustum can cull them. Windows, trees, cars, sleepers, antennas and
+loggia clutter are instanced.
+
+All of that is one area, built around a point. When you are 130 m (100 m) from the middle of
+it, `world.js` builds the next area around where you are heading, about 5 ms (3 ms) per frame,
+sends its meshes to the GPU a few at a time, and swaps it in while you are still well inside
+the old one: a rebuild takes a few seconds and you don't see it happen. Buildings are kept from
+one area to the next and only rebuilt when they come closer than 230 m or go further; whatever
+is placed at random (trees, cars, laundry, playground gear) is seeded by its position, so it
+comes out the same in every build. Traffic, the trams and the skyline are built once for the
+whole map.
 
 ## Another place
 
@@ -196,11 +210,14 @@ The map is built offline and shipped as `src/data/map.json`. To rebuild it, or t
 somewhere else:
 
 ```sh
-node tools/osm-fetch.mjs 52.5476 13.5639   # downloads from the Overpass API into tools/osm-cache/ (map and tram routes)
+node tools/osm-fetch.mjs 52.5476 13.5639   # downloads from Overpass into tools/osm-cache/ (map and tram routes)
 node tools/osm-build.mjs                    # writes src/data/map.json
 ```
 
-Add `--refresh` to the fetch to download again. The generators expect a Plattenbau area, but
+Add `--refresh` to the fetch to download again. How far out the map reaches is set in
+`tools/osm-radii.mjs` (buildings 2.3 km, roads and areas 2.6 km, tracks 3.8 km, far high-rises
+4.5 km). The queries are large; the fetch tries the public Overpass servers in turn when one is
+busy (set `OVERPASS` to use one of your choice). The generators expect a Plattenbau area, but
 anything with buildings, roads and trees will build.
 
 The 1984 tram lines in `src/tramlines.js` are written for this place. Elsewhere only today's

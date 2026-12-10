@@ -4,12 +4,14 @@
 //   node tools/osm-build.mjs
 import fs from 'node:fs';
 import path from 'node:path';
+import { R } from './osm-radii.mjs';
 
 const here = path.dirname(new URL(import.meta.url).pathname);
 const cache = path.join(here, 'osm-cache');
 const out = path.join(here, '..', 'src', 'data', 'map.json');
 const { lat: lat0, lon: lon0 } = JSON.parse(fs.readFileSync(path.join(cache, 'origin.json'), 'utf8'));
-const near = JSON.parse(fs.readFileSync(path.join(cache, 'near.json'), 'utf8')).elements;
+const read = (name) => JSON.parse(fs.readFileSync(path.join(cache, name + '.json'), 'utf8')).elements;
+const near = [...read('buildings'), ...read('ground'), ...read('nodes')];
 const far = JSON.parse(fs.readFileSync(path.join(cache, 'far.json'), 'utf8')).elements;
 
 // metres per degree at this latitude (WGS84 series)
@@ -18,7 +20,6 @@ const mLat = 111132.92 - 559.82 * Math.cos(2 * phi) + 1.175 * Math.cos(4 * phi);
 const mLon = 111412.84 * Math.cos(phi) - 93.5 * Math.cos(3 * phi);
 const r1 = (v) => Math.round(v * 10) / 10;
 const XY = (p) => [r1((p.lon - lon0) * mLon), r1(-(p.lat - lat0) * mLat)];
-const KEEP = 720;
 
 const flat = (pts) => pts.flat();
 const near1 = (pts, r) => pts.some(([x, z]) => Math.hypot(x, z) < r);
@@ -89,7 +90,7 @@ for (const e of near) {
   if (e.type === 'way' && e.geometry) {
     const pts = e.geometry.map(XY);
     if (t.building && t.building !== 'no' && closed(pts)) {
-      if (!near1(pts, KEEP)) continue;
+      if (!near1(pts, R.buildings)) continue;
       if (t.location === 'underground' || t.building === 'construction') continue;
       data.buildings.push({
         p: flat(open(pts)), t: t.building, lv: num(t['building:levels']), rlv: num(t['roof:levels']), h: num(t.height),
@@ -100,7 +101,7 @@ for (const e of near) {
     }
     const areaHighway = closed(pts) && (t.area === 'yes' || t.highway === 'pedestrian' || t.highway === 'platform');
     if (t.highway && !areaHighway) {
-      if (!near1(pts, 820) || t.tunnel === 'yes' || t.highway === 'proposed' || t.highway === 'construction') continue;
+      if (!near1(pts, R.ground) || t.tunnel === 'yes' || t.highway === 'proposed' || t.highway === 'construction') continue;
       data.roads.push({
         p: flat(pts), t: t.highway, n: t.name, o: t.old_name, l: num(t.lanes), ow: t.oneway === 'yes' ? 1 : t.oneway === '-1' ? -1 : 0,
         w: num(t.width), f: t.footway, svc: t.service, sf: t.surface, br: t.bridge === 'yes' ? 1 : undefined,
@@ -109,31 +110,31 @@ for (const e of near) {
       continue;
     }
     if (t.railway && ['tram', 'light_rail', 'rail', 'subway'].includes(t.railway)) {
-      if (!near1(pts, 1200)) continue;
+      if (!near1(pts, R.rails)) continue;
       data.rails.push({ p: flat(pts), t: t.railway, tn: t.tunnel === 'yes' ? 1 : undefined });
       continue;
     }
     const kind = AREA_KIND(t);
     if (kind && closed(pts)) {
-      if (!near1(pts, 820)) continue;
+      if (!near1(pts, R.ground)) continue;
       data.areas.push({ p: flat(open(pts)), k: kind, o: t.orientation, sp: t.sport, sf: t.surface });
       continue;
     }
     if (t.barrier && ['fence', 'wall', 'hedge', 'kerb', 'retaining_wall', 'guard_rail', 'handrail'].includes(t.barrier)) {
-      if (!near1(pts, KEEP)) continue;
+      if (!near1(pts, R.buildings)) continue;
       data.barriers.push({ p: flat(pts), k: t.barrier, m: t.fence_type });
     }
   } else if (e.type === 'relation' && e.members) {
     const kind = t.building ? 'building' : AREA_KIND(t);
     if (!kind) continue;
     for (const ring of rings(e.members)) {
-      if (!near1(ring, KEEP)) continue;
+      if (!near1(ring, kind === 'building' ? R.buildings : R.ground)) continue;
       if (kind === 'building') data.buildings.push({ p: flat(open(ring)), t: t.building, lv: num(t['building:levels']), h: num(t.height), roof: t['roof:shape'], nr: t['addr:housenumber'], st: t['addr:street'], name: t.name });
       else data.areas.push({ p: flat(open(ring)), k: kind, sp: t.sport });
     }
   } else if (e.type === 'node') {
     const [x, z] = XY(e);
-    if (Math.hypot(x, z) > 820) continue;
+    if (Math.hypot(x, z) > R.rails) continue;
     const N = data.nodes;
     if (t.entrance) data.entrances.push([x, z, t['addr:housenumber'] ?? null, t['addr:street'] ?? null]);
     if (t.natural === 'tree') N.tree.push([x, z, t.leaf_type === 'needleleaved' ? 1 : 0]);
@@ -192,7 +193,7 @@ for (const e of far) {
 // ------------------------------------------------------------------------------ tram lines
 // Today's tram lines from the route relations: line number, termini, colour and the tracks in
 // the order the tram runs them, kept where they pass within KEEP_LINES of the origin.
-const KEEP_LINES = 1600;
+const KEEP_LINES = R.rails;
 const routesFile = path.join(cache, 'routes.json');
 if (fs.existsSync(routesFile)) {
   const els = JSON.parse(fs.readFileSync(routesFile, 'utf8')).elements;

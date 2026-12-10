@@ -1567,22 +1567,61 @@ class SignAtlas {
   constructor(w = 2048, h = 2048) {
     const { c, ctx } = makeCanvas(w, h);
     this.c = c; this.ctx = ctx; this.w = w; this.h = h;
-    this.x = 0; this.y = 0; this.rowH = 0;
+    this.freeRects = [{ x: 0, y: 0, w, h }]; // guillotine packing: cells go into the best-fitting free rectangle
     this.items = new Map();
     ctx.clearRect(0, 0, w, h);
     this.texture = canvasTex(c, { repeat: false });
   }
+  /** The free rectangle that fits a w × h cell (plus a 4 px gap) most snugly. */
+  fit(w, h) {
+    let best = null;
+    for (const r of this.freeRects) if (r.w >= w + 4 && r.h >= h + 4 && (!best || r.w * r.h < best.w * best.h)) best = r;
+    return best;
+  }
+  /** Is there room for a new w × h cell? */
+  hasRoom(w, h) { return !!this.fit(w, h); }
+  /** Give a cell's space back (its sign is no longer needed). */
+  free(name) {
+    const r = this.items.get(name);
+    if (!r) return;
+    this.items.delete(name);
+    this.freeRects.push({ x: r.px.x, y: r.px.y, w: r.px.w + 4, h: r.px.h + 4 });
+  }
+  /**
+   * After this, a cell painted later goes to the GPU on its own (copyTextureToTexture) instead
+   * of the whole atlas being uploaded again.
+   */
+  live(renderer) { this.renderer = renderer; }
+  /** Copy one cell of the canvas into the texture on the GPU. */
+  upload(px) {
+    if (!this.renderer) { this.texture.needsUpdate = true; return; }
+    const { x, y, w, h } = px;
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    c.getContext('2d').drawImage(this.c, x, y, w, h, 0, 0, w, h);
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = this.texture.colorSpace;
+    this.renderer.copyTextureToTexture(t, this.texture, null, new THREE.Vector2(x, this.h - y - h));
+    t.dispose();
+  }
   /** Reserve a cell and paint it. Returns {u0, v0, u1, v1} with v up. */
   add(name, w, h, draw) {
     if (this.items.has(name)) return this.items.get(name);
-    if (this.x + w > this.w) { this.x = 0; this.y += this.rowH + 4; this.rowH = 0; }
-    if (this.y + h > this.h) {
+    const f = this.fit(w, h);
+    if (!f) {
       console.warn('sign atlas full, reusing a cell for', name);
       return this.items.values().next().value;
     }
-    const x = this.x, y = this.y;
-    this.x += w + 4;
-    this.rowH = Math.max(this.rowH, h);
+    const x = f.x, y = f.y, W = w + 4, H = h + 4;
+    // split what is left of the rectangle along its shorter side
+    this.freeRects.splice(this.freeRects.indexOf(f), 1);
+    if (f.w - W > f.h - H) {
+      if (f.w > W) this.freeRects.push({ x: f.x + W, y: f.y, w: f.w - W, h: f.h });
+      if (f.h > H) this.freeRects.push({ x: f.x, y: f.y + H, w: W, h: f.h - H });
+    } else {
+      if (f.w > W) this.freeRects.push({ x: f.x + W, y: f.y, w: f.w - W, h: H });
+      if (f.h > H) this.freeRects.push({ x: f.x, y: f.y + H, w: f.w, h: f.h - H });
+    }
     const ctx = this.ctx;
     ctx.save();
     ctx.translate(x, y);
@@ -1593,7 +1632,7 @@ class SignAtlas {
     ctx.restore();
     const r = { u0: x / this.w, u1: (x + w) / this.w, v0: 1 - (y + h) / this.h, v1: 1 - y / this.h, px: { x, y, w, h } };
     this.items.set(name, r);
-    this.texture.needsUpdate = true;
+    this.upload(r.px);
     return r;
   }
   /** Paint a cell again (same place, same size), e.g. when what a sign says changes. */
@@ -1609,7 +1648,7 @@ class SignAtlas {
     ctx.clearRect(0, 0, w, h);
     draw(ctx, w, h);
     ctx.restore();
-    this.texture.needsUpdate = true;
+    this.upload(r.px);
   }
 }
 

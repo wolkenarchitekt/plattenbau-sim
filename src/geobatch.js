@@ -30,7 +30,7 @@ export class GeoBatch {
     if (cast && this.chunk && mat.userData.chunk) key += '#' + Math.floor(x / this.chunk) + ',' + Math.floor(z / this.chunk);
     let g = this.groups.get(key);
     if (!g) {
-      g = { mat, cast, receive, pos: [], nor: [], uv: [], col: [], idx: [] };
+      g = { mat, cast, receive, pos: [], nor: [], uv: [], col: [], idx: [], parts: [] };
       this.groups.set(key, g);
     }
     return g;
@@ -117,16 +117,57 @@ export class GeoBatch {
     this.place(mat, UNIT_BOX, cx, cy, cz, 0, ry, 0, sx, sy, sz, { uv: 'world', uvScale: mat.userData.uvScale ?? 1, ...opts });
   }
 
+  /** The collected geometry as typed arrays, one entry per group (to keep, and append later). */
+  snapshot() {
+    const out = [];
+    for (const [key, g] of this.groups) {
+      if (!g.idx.length) continue;
+      out.push({ key, mat: g.mat, cast: g.cast, receive: g.receive, pos: Float32Array.from(g.pos), nor: Float32Array.from(g.nor), uv: Float32Array.from(g.uv), col: Float32Array.from(g.col), idx: Uint32Array.from(g.idx) });
+    }
+    return out;
+  }
+
+  /** Append geometry kept with snapshot() (from a batch with the same chunk settings); not copied until build(). */
+  append(groups) {
+    for (const s of groups) {
+      let g = this.groups.get(s.key);
+      if (!g) { g = { mat: s.mat, cast: s.cast, receive: s.receive, pos: [], nor: [], uv: [], col: [], idx: [], parts: [] }; this.groups.set(s.key, g); }
+      g.parts.push(s);
+    }
+  }
+
   build(parent) {
+    const steps = this.buildSteps(parent);
+    let r = steps.next();
+    while (!r.done) r = steps.next();
+    return r.value;
+  }
+
+  /** build() one mesh at a time, yielding in between (for building while the scene runs). */
+  *buildSteps(parent) {
     const meshes = [];
     for (const g of this.groups.values()) {
-      if (!g.idx.length) continue;
+      const pieces = [{ pos: g.pos, nor: g.nor, uv: g.uv, col: g.col, idx: g.idx }, ...g.parts].filter((p) => p.idx.length);
+      if (!pieces.length) continue;
+      let nv = 0, ni = 0;
+      for (const p of pieces) { nv += p.pos.length / 3; ni += p.idx.length; }
+      const pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3), uv = new Float32Array(nv * 2), col = new Float32Array(nv * 3);
+      const idx = nv > 65535 ? new Uint32Array(ni) : new Uint16Array(ni);
+      let v = 0, k = 0, done = 0;
+      for (const p of pieces) {
+        pos.set(p.pos, v * 3); nor.set(p.nor, v * 3); uv.set(p.uv, v * 2); col.set(p.col, v * 3);
+        const pi = p.idx, n = pi.length;
+        for (let i = 0; i < n; i++) idx[k + i] = pi[i] + v;
+        v += p.pos.length / 3; k += n;
+        done += n;
+        if (done > 60000) { done = 0; yield; }
+      }
       const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.Float32BufferAttribute(g.pos, 3));
-      geo.setAttribute('normal', new THREE.Float32BufferAttribute(g.nor, 3));
-      geo.setAttribute('uv', new THREE.Float32BufferAttribute(g.uv, 2));
-      geo.setAttribute('color', new THREE.Float32BufferAttribute(g.col, 3));
-      geo.setIndex(g.idx.length > 65535 ? new THREE.Uint32BufferAttribute(g.idx, 1) : new THREE.Uint16BufferAttribute(g.idx, 1));
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+      geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+      geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      geo.setIndex(new THREE.BufferAttribute(idx, 1));
       geo.computeBoundingSphere();
       const mesh = new THREE.Mesh(geo, g.mat);
       mesh.castShadow = g.cast;
@@ -135,6 +176,7 @@ export class GeoBatch {
       mesh.updateMatrix();
       parent.add(mesh);
       meshes.push(mesh);
+      yield;
     }
     this.groups.clear();
     return meshes;

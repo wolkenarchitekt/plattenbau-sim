@@ -12,7 +12,7 @@ const LOW_TOP = 2.6; // height of colliders that don't say (fences, posts, parke
 const FLY = { speed: 9, fast: 32, xrSpeed: 6, xrFast: 20, accel: 2.6 };
 
 /** Uniform grid over things with a bounding box so queries stay cheap. */
-class Grid {
+export class Grid {
   constructor(list, boxOf, cell = 8) {
     this.cell = cell;
     this.map = new Map();
@@ -43,13 +43,13 @@ class Grid {
   }
 }
 
-function colliderBox(c) {
+export function colliderBox(c) {
   if (c.seg) { const [ax, az, bx, bz] = c.seg; return [Math.min(ax, bx), Math.min(az, bz), Math.max(ax, bx), Math.max(az, bz)]; }
   if (c.r != null) return [c.x - c.r, c.z - c.r, c.x + c.r, c.z + c.r];
   return [c.x0, c.z0, c.x1, c.z1];
 }
 
-function polyBox(s) {
+export function polyBox(s) {
   let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
   for (const [x, z] of s.poly) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z); }
   Object.assign(s, { x0, z0, x1, z1 });
@@ -65,8 +65,7 @@ export class Player {
     this.camera = camera;
     this.rig = rig;
     this.world = world;
-    this.grid = new Grid(world.colliders, colliderBox);
-    this.roofs = new Grid(world.solids ?? [], polyBox, 16);
+    this.refreshWorld();
     this.yaw = 0;
     this.pitch = 0;
     this.keys = new Set();
@@ -160,6 +159,13 @@ export class Player {
       this.controllers.push(c);
     }
     this.snapReady = true;
+  }
+
+  /** Collision grids for what the world has built around you (it rebuilds as you move). */
+  refreshWorld() {
+    const g = this.world.grids; // built by the world along with the area, if it did
+    this.grid = g?.colliders ?? new Grid(this.world.colliders, colliderBox);
+    this.roofs = g?.roofs ?? new Grid(this.world.solids ?? [], polyBox, 16);
   }
 
   spawn(x, z, yawDeg = 0, pitchDeg = 0, alt = 0) {

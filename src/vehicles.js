@@ -148,23 +148,37 @@ function buildCar(spec) {
 const _pm = new THREE.Matrix4();
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _p = new THREE.Vector3(), _s = new THREE.Vector3(1, 1, 1), _y = new THREE.Vector3(0, 1, 0);
 
+// car models are made once and shared by every fleet (the parked cars are rebuilt as you move)
+let sharedModels = null;
+function carModels() {
+  if (!sharedModels) {
+    sharedModels = {};
+    for (const [k, s] of Object.entries(CAR_SPECS)) {
+      const mdl = buildCar(s);
+      for (const g of [mdl.paint, mdl.glass, mdl.trim]) g.userData.shared = true;
+      sharedModels[k] = mdl;
+    }
+  }
+  return sharedModels;
+}
+
 export class Fleet {
   constructor(tex) {
     this.tex = tex;
     this.cars = []; // { type, x, y, z, ry, color, moving }
-    this.models = {};
-    for (const [k, s] of Object.entries(CAR_SPECS)) this.models[k] = buildCar(s);
+    this.models = carModels();
     this.rng = new Rng(77);
   }
 
-  add(type, x, z, ry, { color = null, moving = false, y = 0.02 } = {}) {
+  /** rng: for colour and number plate, so a car is the same each time it is built. */
+  add(type, x, z, ry, { color = null, moving = false, y = 0.02, rng = this.rng } = {}) {
     const spec = CAR_SPECS[type];
-    const car = { type, x, y, z, ry, color: new THREE.Color(color ?? this.rng.pick(spec.colors)), moving, plate: this.rng.int(0, 63), L: spec.L, W: spec.W };
+    const car = { type, x, y, z, ry, color: new THREE.Color(color ?? rng.pick(spec.colors)), moving, plate: rng.int(0, 63), L: spec.L, W: spec.W };
     this.cars.push(car);
     return car;
   }
 
-  randomType() { return this.rng.weighted([[0.6, 'trabant'], [0.22, 'wartburg'], [0.18, 'lada']]); }
+  randomType(rng = this.rng) { return rng.weighted([[0.6, 'trabant'], [0.22, 'wartburg'], [0.18, 'lada']]); }
 
   build(scene) {
     const paintMat = new THREE.MeshStandardMaterial({ roughness: 0.42, metalness: 0.05 });

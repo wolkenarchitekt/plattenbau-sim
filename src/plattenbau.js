@@ -176,6 +176,14 @@ function solidBox(ctx, x, z, w, d, ry, y) {
  *         roadDist(x, z) -> metres to the nearest road }
  */
 export function buildSlab(ctx, spec) {
+  const steps = buildSlabSteps(ctx, spec);
+  let r = steps.next();
+  while (!r.done) r = steps.next();
+  return r.value;
+}
+
+/** buildSlab() one facade at a time, yielding in between (for building while the scene runs). */
+export function* buildSlabSteps(ctx, spec) {
   const { batch, M, details, windows } = ctx;
   const rng = new Rng(spec.seed);
   const pal = spec.palette;
@@ -422,13 +430,16 @@ export function buildSlab(ctx, spec) {
   }
 
   /** Window bays filling u0..u1 on a facade. */
-  function fillSpan(side, u0, u1) {
+  function* fillSpan(side, u0, u1) {
     const s = u1 - u0;
     if (s < 0.05) return;
-    if (s < 1.6) return solidBay(side, u0, s, -1);
+    if (s < 1.6) { solidBay(side, u0, s, -1); return; }
     const k = Math.max(1, Math.round(s / 3.0));
     const bw = s / k;
-    for (let i = 0; i < k; i++) windowBay(side, u0 + i * bw, bw, bw >= 2.9 && i % 2 === 0 ? 'W' : bw >= 2.9 ? 'N' : bw >= 2.3 ? 'W' : 'N');
+    for (let i = 0; i < k; i++) {
+      windowBay(side, u0 + i * bw, bw, bw >= 2.9 && i % 2 === 0 ? 'W' : bw >= 2.9 ? 'N' : bw >= 2.3 ? 'W' : 'N');
+      if (i % 4 === 3) yield;
+    }
   }
 
   // ------------------------------------------------------------------ facades
@@ -446,14 +457,14 @@ export function buildSlab(ctx, spec) {
       for (const e of kept) {
         const s0 = e.u - 1.2;
         if (L < 2.4) break;
-        fillSpan(side, u, s0);
+        yield* fillSpan(side, u, s0);
         stairBay(side, s0, e.nr);
         stairs.push(side.p(e.u, 0, 4.0));
         u = s0 + 2.4;
       }
-      fillSpan(side, u, L);
+      yield* fillSpan(side, u, L);
     } else if (ed.role === 'plain') {
-      fillSpan(side, 0, L);
+      yield* fillSpan(side, 0, L);
     } else if (ed.role === 'back') {
       const k = Math.max(1, Math.round(L / 3.6));
       const bw = L / k;
@@ -461,6 +472,7 @@ export function buildSlab(ctx, spec) {
         const loggia = bw >= 2.9 && floors >= 4 && (k < 3 ? i === 0 : i % 4 === 0 || i % 4 === 3);
         if (loggia) loggiaBay(side, i * bw, bw, i % 4 === 0);
         else windowBay(side, i * bw, bw, 'W');
+        if (i % 4 === 3) yield;
       }
     } else if (ed.role === 'gable' && ed.mural) {
       paintedGable(side, L, ed.mural);
@@ -478,6 +490,7 @@ export function buildSlab(ctx, spec) {
     sideBox(side, M.metal, -0.06, L + 0.06, top + 0.88, top + 0.97, -0.06, 0.32, { skip: 'i', cast: false });
     // top: up to where the wall blocks; a metre above the roof so you can't walk off it
     ctx.colliders.push({ seg: [ed.a[0], ed.a[1], ed.b[0], ed.b[1]], top: top + 1.75 });
+    yield;
   }
 
   // ------------------------------------------------------------------ roof
