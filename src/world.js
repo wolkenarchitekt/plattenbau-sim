@@ -384,7 +384,7 @@ export function buildWorld({ scene, T, M, env, quality, renderer = null, onProgr
   const TRAM_REACH = R_FLY + TRAM_HIDE + 100;
   const tramVoice = { position: V(0, 0, 0), v: 0 }; // follows the nearest tram, for the sound
   const tramNets = {};
-  let tramEra = '1984';
+  let tramEra = 'today';
   {
     const chains = chainLines(MAP.rails.filter((r) => r.t === 'tram' && !r.tn).map((r) => pairs(r.p))).filter((c) => polylineLength(c) > 300);
     const loops = tramLoops(chains, { near: R_FLY + 100, reach: TRAM_REACH });
@@ -1225,7 +1225,7 @@ export function buildWorld({ scene, T, M, env, quality, renderer = null, onProgr
 
   /** Switch the trams (and the stop timetables) to the 1984 or today's network. */
   function setTramEra(era) {
-    tramEra = tramNets[era] ? era : '1984';
+    tramEra = tramNets[era] ? era : 'today';
     for (const [e, net] of Object.entries(tramNets)) if (net.fleet) net.fleet.group.visible = e === tramEra;
     for (const st of area.stopPlates) signs.stopPlate(st, callsAt(st));
     area.era = tramEra;

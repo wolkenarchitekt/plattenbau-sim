@@ -64,9 +64,9 @@ switched on once: Settings → Pages → Build and deployment → Source: **GitH
 - **Street life**: Trabant 601, Wartburg 353 and Lada with GDR number plates parked in the real
   car parks. Traffic follows the main roads, stops at the mapped traffic lights and for you.
   Cream and red Tatra KT4D trams run the real lines with their numbers and destinations on
-  the blinds: the BVB network of October 1984 (11, 11E, 18 and 18E past the estate on
-  Bruno-Leuschner-Straße, 12 and 14 on Lea-Grundig-Straße) or, press L, today's BVG lines
-  (M6, M8, 16 and 18, on a matrix display). On Bruno-Leuschner-Straße one comes about every
+  the blinds: today's BVG lines (M6, M8, 16 and 18, on a matrix display) or, press L, the BVB
+  network of October 1984 (11, 11E, 18 and 18E past the estate on Bruno-Leuschner-Straße, 12
+  and 14 on Lea-Grundig-Straße). On Bruno-Leuschner-Straße one comes about every
   minute each way. They follow each line's route through the junctions, bend through the
   curves, stop at the stops, ring their bells, keep their distance where lines share a track and
   give way at junctions. The timetable plates at the stops list the lines that call there. The
@@ -136,7 +136,7 @@ internet access the first time.
 | Mouse wheel            | Flying: speed ×0.25 … ×4                        |
 | T or the button        | Next time of day                                |
 | M                      | Sound on/off                                    |
-| L or the button        | Tram lines: 1984 or today                       |
+| L or the button        | Tram lines: today or 1984                       |
 | Left stick (Quest)     | Walk; flying: fly where you look (grip or stick click: faster) |
 | Right stick            | Snap turn 30°; flying: up / down climbs and sinks |
 | Right stick click      | Fly / land                                      |
@@ -162,7 +162,7 @@ switches flying on and off, and the view direction steers the height.
 | `fly=40`             | Start flying, this many metres above the ground                |
 | `quality=low/high`   | Force the Quest profile (2k shadows, fewer tufts) or full quality |
 | `fps`                | Frame rate, draw calls and triangles in the corner             |
-| `lines=today`        | Start with today's tram lines instead of those of 1984         |
+| `lines=1984`         | Start with the tram lines of 1984 instead of today's           |
 | `walk=2.25`          | Walking speed in m/s (default 2.25, in VR 2.4)                 |
 | `run=6.3`            | Speed when you hurry (Shift, grip), in m/s (default 6.3, in VR 4.8) |
 

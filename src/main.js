@@ -82,7 +82,7 @@ async function boot() {
     else showToast('Landen', 'F: wieder abheben');
   };
   const onFlySpeed = (k) => showToast('Fluggeschwindigkeit', `×${k < 1 ? k.toFixed(2) : k.toFixed(1)}`);
-  // tram lines: the BVB network of October 1984 or today's BVG lines
+  // tram lines: today's BVG lines (the default) or the BVB network of October 1984
   const linesBtn = document.getElementById('linesbtn');
   const showLines = (era) => { linesBtn.textContent = era === 'today' ? 'Linien: heute' : 'Linien: 1984'; };
   const toggleLines = () => {
@@ -90,7 +90,7 @@ async function boot() {
     showLines(era);
     showToast(era === 'today' ? 'Straßenbahn heute' : 'Straßenbahn 1984', era === 'today' ? 'BVG-Linien von heute · L' : 'BVB-Linien, Oktober 1984 · L');
   };
-  showLines(world.setTramEra(params.get('lines') === 'today' ? 'today' : '1984'));
+  showLines(world.setTramEra(params.get('lines') === '1984' ? '1984' : 'today'));
   // walking and hurrying speed in m/s (?walk=2.25&run=6.3); left out or not a number: the defaults
   const speed = (k) => { const v = Number(params.get(k)); return params.has(k) && v > 0 ? Math.min(v, 30) : undefined; };
   const player = new Player({ renderer, camera, rig, scene, world, dom: renderer.domElement, onCycle: cycle, onToggleAudio: toggleAudio, onFly, onFlySpeed, onLines: toggleLines, walk: speed('walk'), run: speed('run') });
