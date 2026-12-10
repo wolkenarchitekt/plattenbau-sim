@@ -8,7 +8,7 @@ import { buildHouse, buildGarage, buildShed, buildShop } from './houses.js';
 import { DRIVABLE, WALKWAYS, roadWidth, ribbon, dashes, kerbs, zebra, fillPolygon, slab, track, offsets } from './roads.js';
 import * as P from './props.js';
 import { Vegetation } from './vegetation.js';
-import { Fleet, Traffic, Tram } from './vehicles.js';
+import { Fleet, Traffic, Tram, TramFleet, tramLoops, tramStops } from './vehicles.js';
 import { GlowPoints, farBlocks, Skyline } from './landmarks.js';
 import { Signs, pedestrianLensTextures } from './signs.js';
 import { Rng, TileNoise, smoothstep } from './util.js';
@@ -776,31 +776,28 @@ export function buildWorld({ scene, T, M, env, quality, onProgress = () => {} })
   }
   const traffic = new Traffic(fleet, routes, lights, rng);
   fleet.build(scene);
-  let tram = null;
+  // trams: every line within 400 m of the start runs a loop out on one track and back on the
+  // other, turning round 1.3 km out. Trams are spaced evenly round the loop: on the line past
+  // the estate one comes about every 100 s each way, on the others every few minutes.
+  const trams = [];
+  const tramVoice = { position: V(0, 0, 0), v: 0 }; // follows the nearest tram, for the sound
+  let tramFleet = null;
   {
     const chains = chainLines(MAP.rails.filter((r) => r.t === 'tram' && !r.tn).map((r) => pairs(r.p))).filter((c) => polylineLength(c) > 300);
-    chains.sort((a, b) => polylineLength(b) - polylineLength(a));
-    // the longest line through the scene, preferably one passing close to the start point
-    const score = (c) => polylineLength(c) - new Path(c).project(0, 0).d * 4;
-    chains.sort((a, b) => score(b) - score(a));
-    if (chains.length) {
-      const A = chains[0];
-      const pathA = new Path(A);
-      let B = null;
-      for (const c of chains.slice(1)) {
-        const p = new Path(c);
-        let sum = 0, n = 0;
-        for (let s = 0; s < pathA.length; s += pathA.length / 12) { sum += p.project(...pathA.point(s)).d; n++; }
-        if (sum / n < 9) { B = c; break; }
-      }
-      let pathB;
-      if (B) {
-        const endA = A[A.length - 1];
-        const dStart = Math.hypot(B[0][0] - endA[0], B[0][1] - endA[1]), dEnd = Math.hypot(B[B.length - 1][0] - endA[0], B[B.length - 1][1] - endA[1]);
-        pathB = new Path(dStart < dEnd ? B : B.slice().reverse());
-      } else pathB = new Path(A.slice().reverse());
-      tram = new Tram(M, T, { paths: [pathA, pathB], stops: MAP.nodes.tram.map(([x, z]) => [x, z]), sign: signs.get('tramdest') });
-      scene.add(tram.group);
+    const loops = tramLoops(chains, { near: 400, reach: 1300 });
+    const template = loops.length ? Tram.template(M, T, signs.get('tramdest')) : null;
+    loops.forEach(({ out, back, single }, li) => {
+      const paths = [out, back];
+      const stops = tramStops(paths, MAP.nodes.tram);
+      const loop = out.length + back.length;
+      // rough round trip: cruising, plus braking, dwelling and pulling away at each stop
+      const roundTrip = loop / 10 + (stops[0].length + stops[1].length) * 30;
+      const n = single ? 1 : Math.max(1, Math.round(roundTrip / (li === 0 ? 100 : 240)));
+      for (let k = 0; k < n; k++) trams.push(new Tram({ paths, stops, at: ((k + 0.5) / n) * loop }));
+    });
+    if (trams.length) {
+      tramFleet = new TramFleet(template, trams);
+      scene.add(tramFleet.group);
     }
   }
 
@@ -917,14 +914,20 @@ export function buildWorld({ scene, T, M, env, quality, onProgress = () => {} })
   }
 
   return {
-    colliders, solids, groundHeight, signal: lights, traffic, fleet, tram, skyline, farMat, glows, pools, windows,
+    colliders, solids, groundHeight, signal: lights, traffic, fleet, trams, tramVoice, skyline, farMat, glows, pools, windows,
     walkRadius: R_WALK, flyRadius: R_TREES + 30, flyCeiling: 160, spawn: spawnPoint(), carpetPos: carpetPos ?? V(0, 1.4, 0),
     info: { drawCalls: staticMeshes.length + windowMeshes.length },
     update(dt, t, player) {
       lights.update(dt);
       traffic.update(dt, player);
       fleet.update();
-      tram?.update(dt);
+      tramFleet?.update(dt, player);
+      let nearest = null, nd = Infinity;
+      for (const tr of trams) {
+        const d = Math.hypot(tr.position.x - player.x, tr.position.z - player.z);
+        if (d < nd) { nd = d; nearest = tr; }
+      }
+      if (nearest) { tramVoice.position.copy(nearest.position); tramVoice.v = nearest.v; }
       skyline.update(dt, t);
     },
     setLights(lamps, night, fogColor, uScale, alt = 0) {

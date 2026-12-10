@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Rng, clamp } from './util.js';
 import { GeoBatch } from './geobatch.js';
+import { Path } from './geo.js';
 
 // --------------------------------------------------------------------------- car models
 
@@ -295,14 +296,16 @@ export class Traffic {
 
 // ----------------------------------------------------------------------------------- tram
 
+const TRAM_SEC = 9.4; // length of a section
+const TRAM_GAP = 0.7; // bellows between the sections
+const TRAM_DWELL = 18; // seconds at a stop
+
 /** Tatra KT4D two-section tram in BVB cream and red, articulated so it bends through curves. */
 export class Tram {
-  constructor(M, tex, { paths, stops, sign }) {
-    this.group = new THREE.Group();
-    this.secL = 9.4;
-    this.gapL = 0.7;
+  /** Both sections of the car, built once; every tram shares their geometry. */
+  static template(M, tex, sign) {
     const cream = [0.93, 0.88, 0.72], red = [0.72, 0.2, 0.1];
-    const Wd = 2.18, secL = this.secL;
+    const Wd = 2.18, secL = TRAM_SEC;
     const section = (front) => {
       const g = new THREE.Group();
       const b = new GeoBatch();
@@ -324,7 +327,7 @@ export class Tram {
       for (const z of [0.75, -0.75]) b.box(M.lamp, endX + out * 0.04, 0.95, z, 0.05, 0.16, 0.22);
       b.box(M.dark, endX + out * 0.08, 0.45, 0, 0.12, 0.18, Wd - 0.1);
       // bellows half towards the other section
-      b.box(M.dark, -out * (secL / 2 + this.gapL / 4), 1.7, 0, this.gapL / 2, 2.6, Wd - 0.2);
+      b.box(M.dark, -out * (secL / 2 + TRAM_GAP / 4), 1.7, 0, TRAM_GAP / 2, 2.6, Wd - 0.2);
       if (front) {
         b.box(M.metal, 0, 3.25, 0, 1.6, 0.12, 1.2);
         b.place(M.metal, new THREE.BoxGeometry(0.05, 1.6, 0.05), -0.35, 4.3, 0, 0, 0, 0.55);
@@ -339,21 +342,32 @@ export class Tram {
       sm.rotation.y = out > 0 ? Math.PI / 2 : -Math.PI / 2;
       sm.position.set(endX + out * 0.075, 2.62, 0);
       g.add(sm);
-      this.group.add(g);
       return g;
     };
-    this.front = section(true);
-    this.rear = section(false);
+    return { front: section(true), rear: section(false) };
+  }
+
+  /**
+   * paths: the line's two tracks [out, back] in the direction of travel. stops: arc lengths of
+   * the stops on each. at: where on the loop (out, then back) the tram starts, in metres.
+   * A tram only moves; TramFleet draws them all.
+   */
+  constructor({ paths, stops, at = 0 }) {
+    this.secL = TRAM_SEC;
+    this.gapL = TRAM_GAP;
+    this.front = new THREE.Object3D();
+    this.rear = new THREE.Object3D();
     this.paths = paths;
-    this.stops = paths.map((p) => stops.map(([x, z]) => p.project(x, z)).filter((q) => q.d < 4.5).map((q) => q.s).sort((a, b) => a - b));
-    this.track = 0;
-    const p0 = paths[0];
-    this.s = p0.length * 0.45;
-    this.v = 0;
+    this.stops = stops;
+    this.track = at < paths[0].length ? 0 : 1;
+    this.s = Math.max(this.secL * 2 + 2, at - (this.track ? paths[0].length : 0));
+    this.v = 8;
     this.dwell = 0;
-    this.nextStop = this.stops[0].find((s) => s > this.s) ?? Infinity;
+    this.nextStop = this.stops[this.track].find((s) => s > this.s) ?? Infinity;
     this.onBell = null;
     this.position = new THREE.Vector3();
+    this.dir = [1, 0];
+    this.visible = true;
     this.place();
   }
 
@@ -368,9 +382,11 @@ export class Tram {
     this.placeSection(this.front, this.s);
     this.placeSection(this.rear, this.s - this.secL - this.gapL);
     this.position.copy(this.front.position);
+    this.dir = this.paths[this.track].tangent(this.s);
   }
 
-  update(dt) {
+  /** vMax: speed limit from the tram ahead on the same track. */
+  update(dt, vMax = Infinity) {
     const path = this.paths[this.track];
     const toStop = this.nextStop - this.s;
     if (this.dwell > 0) {
@@ -383,17 +399,203 @@ export class Tram {
     } else if (toStop < 70) {
       const want = Math.sqrt(Math.max(0, 2 * 1.0 * toStop));
       this.v = Math.min(this.v + 0.9 * dt, Math.max(0.6, want));
-      if (toStop < 0.4) { this.v = 0; this.dwell = 18; }
+      if (toStop < 0.4) { this.v = 0; this.dwell = TRAM_DWELL; }
     } else {
       this.v = Math.min(12, this.v + 0.9 * dt);
     }
+    if (this.dwell <= 0) this.v = Math.min(this.v, vMax);
     this.s += this.v * dt;
     if (this.s > path.length) {
-      // switch to the other track and come back
+      // the far end of the line: switch to the other track and come back
       this.track = (this.track + 1) % this.paths.length;
       this.s = this.secL * 2 + 2;
       this.nextStop = this.stops[this.track].find((s) => s > this.s) ?? Infinity;
     }
     this.place();
   }
+}
+
+/**
+ * All the trams, drawn with one instanced mesh per part of a section, so any number of them
+ * costs the same few draw calls. Where lines share a track, a tram slows down behind the one
+ * ahead and waits 30 m back, and at a junction where two tracks join, the tram further from it
+ * lets the nearer one go first. Trams further than `hide` metres from the viewer are not
+ * drawn: that is where they turn round.
+ */
+export class TramFleet {
+  constructor(template, trams, hide = 1000) {
+    this.trams = trams;
+    this.hide = hide;
+    this.group = new THREE.Group();
+    this.parts = [];
+    for (const key of ['front', 'rear']) {
+      const g = template[key];
+      g.updateMatrixWorld(true);
+      g.traverse((o) => {
+        if (!o.isMesh) return;
+        const mesh = new THREE.InstancedMesh(o.geometry, o.material, Math.max(1, trams.length));
+        mesh.castShadow = o.castShadow;
+        mesh.receiveShadow = o.receiveShadow;
+        mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        mesh.boundingSphere = new THREE.Sphere(); // around the trams in sight, set every frame
+        this.parts.push({ mesh, key, local: o.matrixWorld.clone() });
+        this.group.add(mesh);
+      });
+    }
+    this._m = new THREE.Matrix4();
+    // junctions: where one tram path runs onto another (both directions of a line never do)
+    const paths = [...new Set(trams.flatMap((t) => t.paths))];
+    this.joins = [];
+    for (const P of paths) {
+      for (const Q of paths) {
+        if (P === Q || trams.some((t) => t.paths.includes(P) && t.paths.includes(Q))) continue;
+        let was = true;
+        for (let s = 0; s <= P.length; s += 6) {
+          const [x, z] = P.point(s), q = Q.project(x, z), on = q.d < 0.8;
+          if (on && !was) this.joins.push({ P, Q, sP: s, sQ: q.s });
+          was = on;
+        }
+      }
+    }
+  }
+
+  update(dt, viewer) {
+    const trams = this.trams;
+    for (const a of trams) {
+      let vMax = Infinity;
+      for (const b of trams) {
+        if (a === b) continue;
+        const dx = b.position.x - a.position.x, dz = b.position.z - a.position.z;
+        if (dx * dx + dz * dz > 100 * 100 || b.dir[0] * a.dir[0] + b.dir[1] * a.dir[1] < 0.3) continue;
+        const q = a.paths[a.track].project(b.position.x, b.position.z);
+        const ahead = q.s - a.s;
+        if (q.d < 1.5 && ahead > 0) vMax = Math.min(vMax, Math.max(0, (ahead - 32) * 0.5));
+      }
+      const P = a.paths[a.track];
+      for (const j of this.joins) {
+        const dA = j.sP - a.s;
+        if (j.P !== P || dA < 0 || dA > 150) continue;
+        trams.forEach((b, bi) => {
+          if (b === a || b.paths[b.track] !== j.Q) return;
+          const dB = j.sQ - b.s;
+          if (dB >= 0 && dB < 150 && (dA > dB || (dA === dB && trams.indexOf(a) > bi))) vMax = Math.min(vMax, Math.max(0, (dA - dB - 32) * 0.5));
+        });
+      }
+      a.update(dt, vMax);
+      a.visible = Math.hypot(a.position.x - viewer.x, a.position.z - viewer.z) < this.hide;
+    }
+    // only the trams in sight are drawn, packed at the start of each instanced mesh
+    const shown = trams.filter((t) => t.visible);
+    const sphere = this.parts[0]?.mesh.boundingSphere;
+    if (sphere && shown.length) {
+      sphere.center.set(0, 0, 0);
+      for (const t of shown) sphere.center.add(t.position);
+      sphere.center.divideScalar(shown.length);
+      sphere.radius = 16 + Math.max(...shown.map((t) => t.position.distanceTo(sphere.center)));
+    }
+    for (const { mesh, key, local } of this.parts) {
+      mesh.visible = shown.length > 0;
+      mesh.count = shown.length;
+      mesh.boundingSphere.copy(sphere);
+      shown.forEach((t, i) => {
+        const sec = t[key];
+        sec.updateMatrix();
+        mesh.setMatrixAt(i, this._m.multiplyMatrices(sec.matrix, local));
+      });
+      mesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+}
+
+/** Points of a path between arc lengths s0 and s1 (s0 > s1 runs backwards). */
+function slicePath(P, s0, s1) {
+  const lo = Math.min(s0, s1), hi = Math.max(s0, s1);
+  const pts = [P.point(lo)];
+  for (let i = 1; i < P.pts.length - 1; i++) if (P.cum[i] > lo && P.cum[i] < hi) pts.push(P.pts[i]);
+  pts.push(P.point(hi));
+  return s0 <= s1 ? pts : pts.reverse();
+}
+
+/**
+ * The tram lines to run, as loops: for each line that passes within `near` metres of the
+ * start point, a route out along one track and back along the other. Routes follow the track
+ * on through junctions and end where they get `reach` metres from the start point, so the
+ * trams turn round out of sight. Trams keep right. chains: track polylines from chainLines().
+ */
+export function tramLoops(chains, { near = 400, reach = 1300 } = {}) {
+  const paths = chains.map((c) => new Path(c));
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1];
+
+  // a track and everything that runs on from its ends at junctions, until it is far enough out
+  function route(i) {
+    let pts = chains[i].slice();
+    for (const atEnd of [true, false]) {
+      for (let n = 0; n < 8; n++) {
+        const tip = atEnd ? pts[pts.length - 1] : pts[0], prev = atEnd ? pts[pts.length - 2] : pts[1];
+        if (Math.hypot(tip[0], tip[1]) > reach) break;
+        const l = Math.hypot(tip[0] - prev[0], tip[1] - prev[1]) || 1;
+        const out = [(tip[0] - prev[0]) / l, (tip[1] - prev[1]) / l];
+        let best = null, bestLen = 5;
+        for (const P of paths) {
+          const q = P.project(tip[0], tip[1]);
+          if (q.d > 1) continue;
+          const d = dot(P.tangent(q.s), out);
+          if (Math.abs(d) < 0.9) continue;
+          const len = d > 0 ? P.length - q.s : q.s;
+          if (len > bestLen) { bestLen = len; best = d > 0 ? slicePath(P, q.s, P.length) : slicePath(P, q.s, 0); }
+        }
+        if (!best) break;
+        pts = atEnd ? pts.concat(best.slice(1)) : best.reverse().concat(pts.slice(1));
+      }
+    }
+    // cut it where it first gets `reach` out on either side of its point nearest the start
+    let k = 0;
+    pts.forEach((p, j) => { if (Math.hypot(p[0], p[1]) < Math.hypot(pts[k][0], pts[k][1])) k = j; });
+    let a = k, b = k;
+    while (a > 0 && Math.hypot(pts[a][0], pts[a][1]) < reach) a--;
+    while (b < pts.length - 1 && Math.hypot(pts[b][0], pts[b][1]) < reach) b++;
+    return pts.slice(a, b + 1);
+  }
+
+  const loops = [];
+  const onLoop = (x, z) => loops.some(({ out, back }) => out.project(x, z).d < 6 || back.project(x, z).d < 6);
+  const seeds = paths.map((P, i) => ({ i, q: P.project(0, 0) })).filter((o) => o.q.d < near).sort((a, b) => a.q.d - b.q.d);
+  for (const { i, q } of seeds) {
+    const A = paths[i], p = A.point(q.s), t = A.tangent(q.s);
+    if (onLoop(p[0], p[1])) continue;
+    // the other track runs alongside, a few metres to one side
+    let other = null;
+    paths.forEach((P, j) => {
+      if (j === i) return;
+      const r = P.project(p[0], p[1]);
+      if (r.d > 1.5 && r.d < 7 && Math.abs(dot(P.tangent(r.s), t)) > 0.9 && (!other || r.d < other.d)) other = { j, d: r.d, p: P.point(r.s) };
+    });
+    let out = new Path(route(i));
+    let back = other ? new Path(route(other.j)) : new Path(route(i).reverse());
+    // keep right: the oncoming track must be on the left
+    if (other) {
+      const right = [-t[1], t[0]];
+      if (dot([other.p[0] - p[0], other.p[1] - p[1]], right) > 0) out = new Path(out.pts.slice().reverse());
+      const to = out.tangent(out.project(p[0], p[1]).s), r = back.project(other.p[0], other.p[1]);
+      if (dot(back.tangent(r.s), to) > 0) back = new Path(back.pts.slice().reverse());
+    }
+    loops.push({ out, back, single: !other, near: q.d });
+  }
+  return loops;
+}
+
+/**
+ * Arc lengths where a tram on each path stops: one per station, at the stop node nearest the
+ * track (stations have a node per direction and often one for the platform).
+ */
+export function tramStops(paths, nodes) {
+  return paths.map((P) => {
+    const qs = nodes.map(([x, z]) => P.project(x, z)).filter((q) => q.d < 4.5).sort((a, b) => a.s - b.s);
+    const stations = [];
+    for (const q of qs) {
+      const last = stations[stations.length - 1];
+      if (last && q.s - last.s0 < 60) { if (q.d < last.q.d) last.q = q; } else stations.push({ s0: q.s, q });
+    }
+    return stations.map((st) => st.q.s);
+  });
 }

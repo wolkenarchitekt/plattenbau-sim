@@ -60,9 +60,12 @@ switched on once: Settings → Pages → Build and deployment → Source: **GitH
 - **The old village** next door: rendered houses with tiled roofs, garage rows, sheds, fences
   and fruit trees.
 - **Street life**: Trabant 601, Wartburg 353 and Lada with GDR number plates parked in the real
-  car parks. Traffic follows the main roads, stops at the mapped traffic lights and for you. A
-  cream and red Tatra KT4D tram runs the real tracks, bends through the curves, stops at the
-  stops and rings its bell. The pedestrian lights show the Ampelmännchen.
+  car parks. Traffic follows the main roads, stops at the mapped traffic lights and for you.
+  Cream and red Tatra KT4D trams run the real tracks: on Bruno-Leuschner-Straße past the
+  estate one comes about every 100 seconds each way, on the two lines further out every few
+  minutes. They bend through the curves, stop at the stops, ring their bells, keep their
+  distance where lines share a track and give way at junctions. The pedestrian lights show the
+  Ampelmännchen.
 - **Courtyards**: playgrounds where OSM has them (rocket climbing frame, sandbox, swings, seesaw),
   carpet-beating racks (and someone using them), laundry poles, ping-pong tables, bin shelters,
   hexagonal Waschbeton planters, mushroom lamps, benches and bottle banks at their mapped spots.
@@ -158,7 +161,7 @@ The Quest browser gets the low profile automatically.
 | `textures.js`     | Canvas painters for every texture, normal maps from height fields            |
 | `props.js`        | Lamps, benches, playgrounds, carpet racks, bins, post boxes, fences …       |
 | `vegetation.js`   | Procedural trees (linden, maple, birch, poplar, shrubs) and grass tufts      |
-| `vehicles.js`     | Car models from extruded side profiles, traffic and the articulated tram on paths |
+| `vehicles.js`     | Car models from extruded side profiles, traffic, and the tram lines with their articulated trams |
 | `landmarks.js`    | Far blocks from OSM footprints, Fernsehturm, chimneys and smoke              |
 | `sky.js`          | Sky dome, time-of-day presets, sun shadows that follow you, PMREM lighting   |
 | `player.js`       | Desktop, touch and XR walking and flying; collisions with wall heights, roofs you can stand on |

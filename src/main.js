@@ -105,9 +105,9 @@ async function boot() {
     audio.init();
     if (!enginesAttached && audio.ctx) {
       audio.attachEngines(world.traffic.cars);
-      if (world.tram) {
-        audio.setTram(world.tram);
-        world.tram.onBell = (p) => audio.tramBell(p);
+      if (world.trams.length) {
+        audio.setTram(world.tramVoice); // the rumble follows the nearest tram
+        for (const tram of world.trams) tram.onBell = (p) => audio.tramBell(p);
       }
       enginesAttached = true;
     }
