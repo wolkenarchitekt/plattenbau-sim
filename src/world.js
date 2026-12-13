@@ -48,6 +48,13 @@ const MURALS = [
   { at: [22, -35], facing: [-1, 0], design: 'chain' }, // middle slab
   { at: [51, -88], facing: [-1, 0], design: 'emblem' }, // northern slab
 ];
+// Slabs whose loggias face given ways (x east, z south), wherever their doors are. All three
+// at Oppermannstraße have them on the south side and the east gable, only windows on the north.
+const LOGGIAS = [
+  { at: [-8, 23], facing: [[0, 1], [1, 0]] }, // southern slab
+  { at: [22, -35], facing: [[0, 1], [1, 0]] }, // middle slab
+  { at: [51, -88], facing: [[0, 1], [1, 0]] }, // northern slab
+];
 
 // Street names as they were in 1984, where OSM has no old_name for them.
 const NAMES_1984 = { 'Landsberger Allee': 'Leninallee' };
@@ -474,7 +481,8 @@ export function buildWorld({ scene, T, M, env, quality, renderer = null, onProgr
       const palette = PALETTES[hashStr(key) % PALETTES.length];
       const m = MURALS.find(({ at }) => pointInPolygon(at[0], at[1], poly));
       const mural = m && { mat: M.murals[m.design], facing: m.facing };
-      out.res = yield* buildSlabSteps(ctx, { poly, levels: lv ?? 5, entrances: entrancesNear(rec), palette, seed, flat, roadDist, mural, use: ['apartments', 'dormitory', 'residential', 'yes'].includes(t) ? 'residential' : 'generic' });
+      const loggias = LOGGIAS.find(({ at }) => pointInPolygon(at[0], at[1], poly))?.facing;
+      out.res = yield* buildSlabSteps(ctx, { poly, levels: lv ?? 5, entrances: entrancesNear(rec), palette, seed, flat, roadDist, mural, loggias, use: ['apartments', 'dormitory', 'residential', 'yes'].includes(t) ? 'residential' : 'generic' });
     } else if (kind === 'school') {
       const levels = lv ?? (t === 'school' ? 4 : t === 'kindergarten' ? 2 : 2);
       yield* buildSlabSteps(ctx, { poly, levels, entrances: entrancesNear(rec), palette: SCHOOL, seed, flat, roadDist, use: 'school' });

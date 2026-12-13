@@ -173,7 +173,7 @@ function solidBox(ctx, x, z, w, d, ry, y) {
 
 /**
  * spec: { poly, levels, entrances: [{x, z, nr}], palette, seed, flat, use: 'residential'|'school'|'generic',
- *         roadDist(x, z) -> metres to the nearest road }
+ *         roadDist(x, z) -> metres to the nearest road, loggias?: [[x, z], ...] the ways the loggias face }
  */
 export function buildSlab(ctx, spec) {
   const steps = buildSlabSteps(ctx, spec);
@@ -273,6 +273,16 @@ export function* buildSlabSteps(ctx, spec) {
     const same = near && near.nrm[0] * ed.nrm[0] + near.nrm[1] * ed.nrm[1] > 0.3;
     ed.role = !near || same || !residential ? 'plain' : 'back';
     if (tower && ed.role === 'back' && rng.chance(0.5)) ed.role = 'plain';
+  }
+  if (spec.loggias) {
+    // told which ways the loggias face: on the long sides (but the doors') and the gables that
+    // face one of them, only windows on the other long sides and on the flanks of the steps
+    const faces = (ed) => spec.loggias.some(([fx, fz]) => ed.nrm[0] * fx + ed.nrm[1] * fz > 0.7);
+    for (const ed of edges) {
+      const end = Math.abs(ed.nrm[0] * rect.dirX + ed.nrm[1] * rect.dirZ) > 0.7; // faces the way the slab runs
+      if (ed.role === 'back' || ed.role === 'plain') ed.role = faces(ed) && !end ? 'back' : 'plain';
+      else if (ed.role === 'gable' && end && !ed.mural && faces(ed)) ed.loggias = true;
+    }
   }
 
   // ------------------------------------------------------------------ bays
@@ -476,6 +486,14 @@ export function* buildSlabSteps(ctx, spec) {
       }
     } else if (ed.role === 'gable' && ed.mural) {
       paintedGable(side, L, ed.mural);
+    } else if (ed.role === 'gable' && ed.loggias) {
+      // a pair of loggias in the middle, one for each end flat, windows towards the corners
+      const k = Math.max(1, Math.round(L / 3.0));
+      const bw = L / k, mid = (k - 1) / 2;
+      for (let i = 0; i < k; i++) {
+        if (Math.abs(i - mid) < 1 && bw >= 2.9) loggiaBay(side, i * bw, bw, i > mid);
+        else windowBay(side, i * bw, bw, 'W');
+      }
     } else if (ed.role === 'gable') {
       const k = Math.max(1, Math.round(L / 3.0));
       const bw = L / k;
