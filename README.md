@@ -63,9 +63,11 @@ switched on once: Settings → Pages → Build and deployment → Source: **GitH
   and fruit trees.
 - **Street life**: Trabant 601, Wartburg 353 and Lada with GDR number plates parked in the real
   car parks. Traffic follows the main roads, stops at the mapped traffic lights and for you.
-  Cream and red Tatra KT4D trams run the real lines with their numbers and destinations on
-  the blinds: today's BVG lines (M6, M8, 16 and 18, on a matrix display) or, press L, the BVB
-  network of October 1984 (11, 11E, 18 and 18E past the estate on Bruno-Leuschner-Straße, 12
+  Tatra T6A2 trams with a B6A2 trailer run the real lines with their numbers and destinations
+  on the blinds, in BVG yellow with a single-arm pantograph on today's lines and in the BVB's
+  orange and cream with a scissor pantograph on those of 1984. You can see the driver and the
+  passengers through the windows, and at dusk the interior lights come on. The lines are
+  today's BVG lines (M6, M8, 16 and 18, on a matrix display) or, press L, the BVB network of October 1984 (11, 11E, 18 and 18E past the estate on Bruno-Leuschner-Straße, 12
   and 14 on Lea-Grundig-Straße). On Bruno-Leuschner-Straße one comes about every
   minute each way. They follow each line's route through the junctions, bend through the
   curves, stop at the stops, ring their bells, keep their distance where lines share a track and
@@ -87,6 +89,7 @@ OSM records them as `old_name` (Bruno-Leuschner-Straße, Otto-Buchwitz-Straße),
 Landsberger Allee is shown as Leninallee. Buildings that went up after 1990 are still there,
 so the large supermarkets become Kaufhallen (one per neighbourhood) and the other shops get
 HO signs. The
+trams are ahead of their time as well: the T6A2 and B6A2 only came to Berlin from 1988. The
 Fernsehturm and the chimneys are drawn about 1.5 times their true angular size; true to
 scale they would be a few pixels wide.
 
@@ -185,7 +188,8 @@ example `?walk=1.6&run=3.2` for gentler speeds in the headset.
 | `textures.js`     | Canvas painters for every texture, normal maps from height fields            |
 | `props.js`        | Lamps, benches, playgrounds, carpet racks, bins, post boxes, fences …       |
 | `vegetation.js`   | Procedural trees (linden, maple, birch, poplar, shrubs) and grass tufts      |
-| `vehicles.js`     | Car models from extruded side profiles, traffic, the articulated trams and their routes |
+| `vehicles.js`     | Car models from extruded side profiles, traffic, the trams' driving and their routes |
+| `tatra.js`        | The Tatra T6A2 and B6A2: body shell, interior, bogies, pantographs, the two liveries |
 | `tramlines.js`    | The two tram networks: the 1984 lines and today's (from the map), routed through the scene |
 | `landmarks.js`    | Far blocks from OSM footprints, Fernsehturm, chimneys and smoke              |
 | `sky.js`          | Sky dome, time-of-day presets, sun shadows that follow you, PMREM lighting   |

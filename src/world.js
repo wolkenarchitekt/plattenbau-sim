@@ -8,7 +8,8 @@ import { buildHouse, buildGarage, buildShed, buildShop } from './houses.js';
 import { DRIVABLE, WALKWAYS, roadWidth, ribbon, dashes, kerbs, zebra, fillPolygon, slab, track } from './roads.js';
 import * as P from './props.js';
 import { Vegetation } from './vegetation.js';
-import { Fleet, Traffic, Tram, TramFleet, tramLoops } from './vehicles.js';
+import { Fleet, Traffic, TramFleet, tramLoops } from './vehicles.js';
+import { buildTatra } from './tatra.js';
 import { tramServices, stationsOn, buildTrams } from './tramlines.js';
 import { GlowPoints, FarRing, Skyline } from './landmarks.js';
 import { Signs, pedestrianLensTextures } from './signs.js';
@@ -395,14 +396,13 @@ export function buildWorld({ scene, T, M, env, quality, renderer = null, onProgr
   {
     const chains = chainLines(MAP.rails.filter((r) => r.t === 'tram' && !r.tn).map((r) => pairs(r.p))).filter((c) => polylineLength(c) > 300);
     const loops = tramLoops(chains, { near: R_FLY + 100, reach: TRAM_REACH });
-    const template = Tram.template(M, T);
     for (const era of ['1984', 'today']) {
       const services = tramServices(era, { lines: MAP.lines ?? [], nodes: MAP.nodes.tram, loops, reach: TRAM_REACH });
       // successive trams of a line take turns with its destinations (short workings)
       const trams = buildTrams(services, MAP.nodes.tram, (sv, k) => sv.dest.map((d) => signs.tramDest(era, sv.ref, d[k % d.length])));
       const calls = new Map(); // station -> lines calling there
       for (const sv of services) for (const Pth of sv.paths) for (const st of stationsOn(Pth, MAP.nodes.tram)) calls.set(st, new Set([...(calls.get(st) ?? []), sv.ref]));
-      const fleet = trams.length ? new TramFleet(template, trams, TRAM_HIDE) : null;
+      const fleet = trams.length ? new TramFleet(buildTatra(M, T, era), trams, TRAM_HIDE) : null;
       if (fleet) { fleet.group.visible = era === tramEra; scene.add(fleet.group); }
       tramNets[era] = { trams, fleet, calls };
     }

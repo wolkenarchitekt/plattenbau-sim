@@ -46,6 +46,14 @@ export function createMaterials(T) {
     lamp: std({ color: 0xd8d8d0, emissive: 0xfff1d6, emissiveIntensity: 0, roughness: 0.3 }, 1, 'lamp'),
     sodium: std({ color: 0xd0c8b8, emissive: 0xffa040, emissiveIntensity: 0, roughness: 0.3 }, 1, 'sodium'),
   };
+  // trams: the lit interior and the head and tail lights glow in the colour of each vertex
+  M.tramInterior = std({ emissive: 0xffffff, emissiveIntensity: 0, roughness: 0.8 }, 1, 'tramInterior');
+  M.tramLight = std({ emissive: 0xffffff, emissiveIntensity: 0, roughness: 0.25 }, 1, 'tramLight');
+  M.tramGlass = std({ color: 0x1a2326, roughness: 0.05, metalness: 0.1, transparent: true, opacity: 0.5, depthWrite: false, envMapIntensity: 1.5 }, 1, 'tramGlass');
+  for (const m of [M.tramInterior, M.tramLight]) {
+    m.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance *= vColor.rgb;'); };
+    m.customProgramCacheKey = () => 'vertex-glow';
+  }
   // painted gables, one material per painting
   M.murals = {};
   for (const [k, t] of Object.entries(T.murals)) {

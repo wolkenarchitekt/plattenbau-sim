@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Rng, clamp } from './util.js';
-import { GeoBatch } from './geobatch.js';
 import { Path } from './geo.js';
+import { BOGIE_X, CAR_LEN } from './tatra.js';
 
 // --------------------------------------------------------------------------- car models
 
@@ -310,56 +310,13 @@ export class Traffic {
 
 // ----------------------------------------------------------------------------------- tram
 
-const TRAM_SEC = 9.4; // length of a section
-const TRAM_GAP = 0.7; // bellows between the sections
+const TRAM_LEN = 2 * CAR_LEN; // motor car and trailer
+const BOGIE_HIDE = 250, INTERIOR_HIDE = 450; // metres from the viewer
 const TRAM_DWELL = 18; // seconds at a stop
+const RAIL_TOP = 0.19; // as built by track() in roads.js
 
-/** Tatra KT4D two-section tram in BVB cream and red, articulated so it bends through curves. */
+/** A Tatra T6A2 motor car pulling a B6A2 trailer (modelled in tatra.js). */
 export class Tram {
-  /** Both sections of the car, built once; every tram shares their geometry. */
-  static template(M, tex) {
-    const cream = [0.93, 0.88, 0.72], red = [0.72, 0.2, 0.1];
-    const Wd = 2.18, secL = TRAM_SEC;
-    const section = (front) => {
-      const g = new THREE.Group();
-      const b = new GeoBatch();
-      b.box(M.paint, 0, 0.95, 0, secL, 1.1, Wd, { color: red });
-      b.box(M.paint, 0, 2.75, 0, secL, 0.65, Wd, { color: cream });
-      b.box(M.paint, 0, 3.12, 0, secL - 0.2, 0.12, Wd - 0.3, { color: [0.6, 0.6, 0.58] });
-      b.box(M.darkGlass, 0, 1.88, 0, secL - 0.1, 0.84, Wd - 0.06);
-      for (let k = 0; k <= 7; k++) b.box(M.paint, -secL / 2 + 0.1 + k * ((secL - 0.2) / 7), 1.88, 0, 0.12, 0.84, Wd + 0.01, { color: cream });
-      b.box(M.paint, 0, 1.47, 0, secL + 0.01, 0.06, Wd + 0.02, { color: cream });
-      b.box(M.dark, 0, 0.28, 0, secL - 2.0, 0.5, Wd - 0.4);
-      for (const bx of [-secL / 2 + 1.6, secL / 2 - 1.6]) {
-        b.box(M.dark, bx, 0.42, 0, 2.2, 0.5, Wd - 0.2);
-        for (const wx of [-0.7, 0.7]) for (const wz of [-0.72, 0.72]) b.place(M.metal, new THREE.CylinderGeometry(0.33, 0.33, 0.12, 10), bx + wx, 0.33, wz, Math.PI / 2, 0, 0, 1, 1, 1);
-      }
-      const out = front ? 1 : -1;
-      const endX = (out * secL) / 2;
-      b.box(M.darkGlass, endX + out * 0.02, 1.95, 0, 0.06, 0.95, Wd - 0.2);
-      b.box(M.paint, endX + out * 0.03, 2.62, 0, 0.06, 0.3, Wd - 0.5, { color: [0.1, 0.1, 0.1] });
-      for (const z of [0.75, -0.75]) b.box(M.lamp, endX + out * 0.04, 0.95, z, 0.05, 0.16, 0.22);
-      b.box(M.dark, endX + out * 0.08, 0.45, 0, 0.12, 0.18, Wd - 0.1);
-      // bellows half towards the other section
-      b.box(M.dark, -out * (secL / 2 + TRAM_GAP / 4), 1.7, 0, TRAM_GAP / 2, 2.6, Wd - 0.2);
-      if (front) {
-        b.box(M.metal, 0, 3.25, 0, 1.6, 0.12, 1.2);
-        b.place(M.metal, new THREE.BoxGeometry(0.05, 1.6, 0.05), -0.35, 4.3, 0, 0, 0, 0.55);
-        b.place(M.metal, new THREE.BoxGeometry(0.05, 1.6, 0.05), 0.35, 4.3, 0, 0, 0, -0.55);
-        b.box(M.metal, 0, 5.08, 0, 0.12, 0.06, 1.5);
-      }
-      for (const m of b.build(g)) m.castShadow = true;
-      // destination blind: each tram shows its own cell of the sign atlas (see TramFleet)
-      const sm = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.26), new THREE.MeshBasicMaterial({ map: tex.signs.texture, transparent: true }));
-      sm.userData.sign = true;
-      sm.rotation.y = out > 0 ? Math.PI / 2 : -Math.PI / 2;
-      sm.position.set(endX + out * 0.075, 2.62, 0);
-      g.add(sm);
-      return g;
-    };
-    return { front: section(true), rear: section(false) };
-  }
-
   /**
    * paths: the line's two tracks [out, back] in the direction of travel. stops: arc lengths of
    * the stops on each. at: where on the loop (out, then back) the tram starts, in metres.
@@ -367,14 +324,12 @@ export class Tram {
    */
   constructor({ paths, stops, at = 0, signs = null }) {
     this.signs = signs;
-    this.secL = TRAM_SEC;
-    this.gapL = TRAM_GAP;
-    this.front = new THREE.Object3D();
-    this.rear = new THREE.Object3D();
+    // what TramFleet draws: the cars and their bogies, by the part of the model they show
+    this.units = { motor: [new THREE.Object3D()], trailer: [new THREE.Object3D()], bogie: Array.from({ length: 4 }, () => new THREE.Object3D()) };
     this.paths = paths;
     this.stops = stops;
     this.track = at < paths[0].length ? 0 : 1;
-    this.s = Math.max(this.secL * 2 + 2, at - (this.track ? paths[0].length : 0));
+    this.s = Math.max(TRAM_LEN + 2, at - (this.track ? paths[0].length : 0));
     this.v = 8;
     this.dwell = 0;
     this.nextStop = this.stops[this.track].find((s) => s > this.s) ?? Infinity;
@@ -385,17 +340,24 @@ export class Tram {
     this.place();
   }
 
-  placeSection(g, sFront) {
+  /** Put g on the track between two points of it, the front one first. */
+  placeBetween(g, s1, s0) {
     const path = this.paths[this.track];
-    const a = path.point(sFront), b = path.point(sFront - this.secL);
-    g.position.set((a[0] + b[0]) / 2, 0.18, (a[1] + b[1]) / 2);
+    const a = path.point(s1), b = path.point(s0);
+    g.position.set((a[0] + b[0]) / 2, RAIL_TOP, (a[1] + b[1]) / 2);
     g.rotation.y = Math.atan2(-(a[1] - b[1]), a[0] - b[0]);
   }
 
+  /** s is where the front coupler is. The cars rest on their bogies, so their ends swing out in curves. */
   place() {
-    this.placeSection(this.front, this.s);
-    this.placeSection(this.rear, this.s - this.secL - this.gapL);
-    this.position.copy(this.front.position);
+    const { motor, trailer, bogie } = this.units;
+    [motor[0], trailer[0]].forEach((car, i) => {
+      const mid = this.s - CAR_LEN * (i + 0.5);
+      this.placeBetween(car, mid + BOGIE_X, mid - BOGIE_X);
+      this.placeBetween(bogie[i * 2], mid + BOGIE_X + 0.95, mid + BOGIE_X - 0.95);
+      this.placeBetween(bogie[i * 2 + 1], mid - BOGIE_X + 0.95, mid - BOGIE_X - 0.95);
+    });
+    this.position.copy(motor[0].position);
     this.dir = this.paths[this.track].tangent(this.s);
   }
 
@@ -422,7 +384,7 @@ export class Tram {
     if (this.s > path.length) {
       // the far end of the line: switch to the other track and come back
       this.track = (this.track + 1) % this.paths.length;
-      this.s = this.secL * 2 + 2;
+      this.s = TRAM_LEN + 2;
       this.nextStop = this.stops[this.track].find((s) => s > this.s) ?? Infinity;
     }
     this.place();
@@ -463,11 +425,12 @@ function nearTrack(P, x, z) {
 }
 
 /**
- * All the trams, drawn with one instanced mesh per part of a section, so any number of them
+ * All the trams, drawn with one instanced mesh per part of a car, so any number of them
  * costs the same few draw calls. Where lines share a track, a tram slows down behind the one
- * ahead and waits 30 m back. Junctions (where tracks merge or cross) are passed one tram at a
- * time, first come first served; the others wait before them. Trams further than `hide` metres
- * from the viewer are not drawn: that is where they turn round.
+ * ahead and waits a dozen metres behind it. Junctions (where tracks merge or cross) are passed
+ * one tram at a time, first come first served; the others wait before them. Trams further than
+ * `hide` metres from the viewer are not drawn: that is where they turn round. The bogies and the
+ * interior, only a few pixels by then, already go at BOGIE_HIDE and INTERIOR_HIDE.
  */
 export class TramFleet {
   constructor(template, trams, hide = 1000) {
@@ -475,12 +438,12 @@ export class TramFleet {
     this.hide = hide;
     this.group = new THREE.Group();
     this.parts = [];
-    for (const key of ['front', 'rear']) {
+    for (const key of ['motor', 'trailer', 'bogie']) {
       const g = template[key];
       g.updateMatrixWorld(true);
       g.traverse((o) => {
         if (!o.isMesh) return;
-        const n = Math.max(1, trams.length);
+        const n = Math.max(1, trams.length) * (trams[0]?.units[key].length ?? 1);
         let geometry = o.geometry, material = o.material;
         if (o.userData.sign) {
           // the sign's UVs (0..1) are mapped into each tram's cell of the atlas
@@ -499,7 +462,8 @@ export class TramFleet {
         mesh.receiveShadow = o.receiveShadow;
         mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
         mesh.boundingSphere = new THREE.Sphere(); // around the trams in sight, set every frame
-        this.parts.push({ mesh, key, local: o.matrixWorld.clone() });
+        const reach = key === 'bogie' ? BOGIE_HIDE : o.material.name === 'tramInterior' ? INTERIOR_HIDE : Infinity;
+        this.parts.push({ mesh, key, reach, local: o.matrixWorld.clone() });
         this.group.add(mesh);
       });
     }
@@ -509,7 +473,7 @@ export class TramFleet {
     // CLEAR of the other's track (two trams side by side would touch) to where it is clear of it
     // again, or for a merge, to where the two become one track: from there on the trams follow
     // each other. Tracks that only run close beside each other, as mapped, don't count.
-    const CLEAR = 3.0, ON = 0.8, tramL = 2 * TRAM_SEC + TRAM_GAP;
+    const CLEAR = 3.0, ON = 0.8, tramL = TRAM_LEN;
     const paths = [...new Set(trams.flatMap((t) => t.paths))];
     const zones = []; // { P, a, b, x, z }
     const zonesOn = (P, Q) => {
@@ -580,13 +544,13 @@ export class TramFleet {
         if (a === b) return;
         const dx = b.position.x - a.position.x, dz = b.position.z - a.position.z;
         if (dx * dx + dz * dz > 100 * 100 || b.dir[0] * a.dir[0] + b.dir[1] * a.dir[1] < 0.3) return;
-        // position is the middle of the front section, so compare it with a's own middle
+        // position is the middle of the motor car, so compare it with a's own middle
         const q = a.paths[a.track].project(b.position.x, b.position.z);
-        const ahead = q.s - (a.s - a.secL / 2);
+        const ahead = q.s - (a.s - CAR_LEN / 2);
         // within 2 m the order is not clear (where two routes start at nearly the same point):
         // then the later one in the list waits
         if (q.d < 1.5 && (Math.abs(ahead) < 2 ? ia > ib : ahead > 0)) {
-          const v = Math.max(0, (ahead - 32) * 0.5);
+          const v = Math.max(0, (ahead - TRAM_LEN - 12) * 0.5);
           if (v < vMax) { vMax = v; a.blocker = b; }
         }
       });
@@ -600,7 +564,8 @@ export class TramFleet {
         vMax = Math.min(vMax, Math.max(0, (enter - a.s) * 0.5));
       }
       a.update(dt, vMax);
-      a.visible = Math.hypot(a.position.x - viewer.x, a.position.z - viewer.z) < this.hide;
+      a.distance = Math.hypot(a.position.x - viewer.x, a.position.z - viewer.z);
+      a.visible = a.distance < this.hide;
     });
     // only the trams in sight are drawn, packed at the start of each instanced mesh
     const shown = trams.filter((t) => t.visible);
@@ -609,20 +574,24 @@ export class TramFleet {
       sphere.center.set(0, 0, 0);
       for (const t of shown) sphere.center.add(t.position);
       sphere.center.divideScalar(shown.length);
-      sphere.radius = 16 + Math.max(...shown.map((t) => t.position.distanceTo(sphere.center)));
+      sphere.radius = CAR_LEN * 1.5 + 3 + Math.max(...shown.map((t) => t.position.distanceTo(sphere.center)));
     }
-    for (const { mesh, key, local } of this.parts) {
+    for (const { mesh, key, reach, local } of this.parts) {
       mesh.visible = shown.length > 0;
-      mesh.count = shown.length;
       mesh.boundingSphere.copy(sphere);
       const cells = mesh.geometry.attributes.signCell;
-      shown.forEach((t, i) => {
-        const sec = t[key];
-        sec.updateMatrix();
-        mesh.setMatrixAt(i, this._m.multiplyMatrices(sec.matrix, local));
+      let i = 0;
+      for (const t of shown) {
+        if (t.distance > reach) continue;
         const c = t.signs?.[t.track];
-        if (cells && c) cells.setXYZW(i, c.u0, c.v0, c.u1, c.v1);
-      });
+        for (const unit of t.units[key]) {
+          unit.updateMatrix();
+          mesh.setMatrixAt(i, this._m.multiplyMatrices(unit.matrix, local));
+          if (cells && c) cells.setXYZW(i, c.u0, c.v0, c.u1, c.v1);
+          i++;
+        }
+      }
+      mesh.count = i;
       mesh.instanceMatrix.needsUpdate = true;
       if (cells) cells.needsUpdate = true;
     }

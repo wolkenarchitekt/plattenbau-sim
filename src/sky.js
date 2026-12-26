@@ -242,6 +242,8 @@ export class Atmosphere {
     const lamps = s.lamps;
     this.M.lamp.emissiveIntensity = lamps * 2.2;
     this.M.sodium.emissiveIntensity = lamps * 3.0;
+    this.M.tramInterior.emissiveIntensity = 0.06 + lamps * 1.0;
+    this.M.tramLight.emissiveIntensity = 0.25 + lamps * 2.5; // trams run with their lights on
     this.state = s;
   }
 
