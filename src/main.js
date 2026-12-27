@@ -132,6 +132,26 @@ async function boot() {
   // a phone without VR doesn't need a button saying so (it would sit on the touch help)
   if (touch) navigator.xr?.isSessionSupported('immersive-vr').then((ok) => { if (!ok) vrButton.remove(); }).catch(() => vrButton.remove());
   if (touch && !navigator.xr) vrButton.remove();
+  // Fullscreen, where there is no VR to enter and the browser can do it (Safari on the iPhone
+  // can't). The whole page goes fullscreen, so the buttons and the touch sticks stay on it.
+  const root = document.documentElement;
+  const enterFullscreen = root.requestFullscreen ?? root.webkitRequestFullscreen;
+  const setupFullscreen = () => {
+    if (!enterFullscreen || !(document.fullscreenEnabled ?? document.webkitFullscreenEnabled)) return;
+    const btn = document.getElementById('fsbtn');
+    const current = () => document.fullscreenElement ?? document.webkitFullscreenElement;
+    const toggle = async () => {
+      try {
+        await (current() ? (document.exitFullscreen ?? document.webkitExitFullscreen).call(document) : enterFullscreen.call(root));
+      } catch { showToast('Vollbild', 'vom Browser abgelehnt'); }
+    };
+    const show = () => { btn.textContent = current() ? 'Vollbild beenden' : 'Vollbild'; };
+    for (const e of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(e, show);
+    btn.addEventListener('click', (e) => { e.stopPropagation(); e.currentTarget.blur(); toggle(); });
+    window.addEventListener('keydown', (e) => { if (e.code === 'KeyV' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) toggle(); });
+    for (const el of [btn, ...document.querySelectorAll('.fs-help')]) el.hidden = false;
+  };
+  (navigator.xr?.isSessionSupported('immersive-vr') ?? Promise.resolve(false)).catch(() => false).then((vr) => { if (!vr) setupFullscreen(); });
   let enginesAttached = false;
   const startAudio = () => {
     audio.init();

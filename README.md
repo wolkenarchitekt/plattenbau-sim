@@ -146,6 +146,7 @@ internet access the first time.
 | T or the button        | Next time of day                                |
 | M                      | Sound on/off                                    |
 | L or the button        | Trams and cars: today or 1984                   |
+| V or the button        | Fullscreen on / off (only on devices without VR) |
 | Left stick (Quest)     | Walk; flying: fly where you look (grip or stick click: faster) |
 | Right stick            | Snap turn 30°; flying: up / down climbs and sinks |
 | Right stick click      | Fly / land                                      |
