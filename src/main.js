@@ -86,13 +86,13 @@ async function boot() {
     else showToast('Landen', touch ? 'Fliegen: wieder abheben' : 'F: wieder abheben');
   };
   const onFlySpeed = (k) => showToast('Fluggeschwindigkeit', `×${k < 1 ? k.toFixed(2) : k.toFixed(1)}`);
-  // tram lines: today's BVG lines (the default) or the BVB network of October 1984
+  // trams and cars: today's (the default) or those of October 1984
   const linesBtn = document.getElementById('linesbtn');
-  const showLines = (era) => { linesBtn.textContent = era === 'today' ? 'Linien: heute' : 'Linien: 1984'; };
+  const showLines = (era) => { linesBtn.textContent = era === 'today' ? 'Verkehr: heute' : 'Verkehr: 1984'; };
   const toggleLines = () => {
     const era = world.setTramEra(world.tramEra === 'today' ? '1984' : 'today');
     showLines(era);
-    showToast(era === 'today' ? 'Straßenbahn heute' : 'Straßenbahn 1984', era === 'today' ? 'BVG-Linien von heute · L' : 'BVB-Linien, Oktober 1984 · L');
+    showToast(era === 'today' ? 'Verkehr heute' : 'Verkehr 1984', era === 'today' ? 'BVG-Linien, Golf, Polo und Corsa · L' : 'BVB-Linien, Trabant, Wartburg und Lada · L');
   };
   showLines(world.setTramEra(params.get('lines') === '1984' ? '1984' : 'today'));
   // walking and hurrying speed in m/s (?walk=2.25&run=6.3); left out or not a number: the defaults

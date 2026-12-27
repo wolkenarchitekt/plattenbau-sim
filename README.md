@@ -61,8 +61,12 @@ switched on once: Settings → Pages → Build and deployment → Source: **GitH
   the lights come on one by one.
 - **The old village** next door: rendered houses with tiled roofs, garage rows, sheds, fences
   and fruit trees.
-- **Street life**: Trabant 601, Wartburg 353 and Lada with GDR number plates parked in the real
-  car parks. Traffic follows the main roads, stops at the mapped traffic lights and for you.
+- **Street life**: the three most common cars of each period, in the real car parks and on the
+  roads: Trabant 601, Wartburg 353 and Lada 1200 with GDR number plates for 1984, VW Golf, VW
+  Polo and Opel Corsa with Berlin plates for today. L switches them together with the trams. You
+  can see the seats through the windows and the drivers of the moving ones, and at dusk those
+  have their lights on. Traffic follows the main roads, stops at the mapped traffic lights and
+  for you.
   Tatra T6A2 trams with a B6A2 trailer run the real lines with their numbers and destinations
   on the blinds, in BVG yellow with a single-arm pantograph on today's lines and in the BVB's
   orange and cream with a scissor pantograph on those of 1984. You can see the driver and the
@@ -141,7 +145,7 @@ internet access the first time.
 | Mouse wheel            | Flying: speed ×0.25 … ×4                        |
 | T or the button        | Next time of day                                |
 | M                      | Sound on/off                                    |
-| L or the button        | Tram lines: today or 1984                       |
+| L or the button        | Trams and cars: today or 1984                   |
 | Left stick (Quest)     | Walk; flying: fly where you look (grip or stick click: faster) |
 | Right stick            | Snap turn 30°; flying: up / down climbs and sinks |
 | Right stick click      | Fly / land                                      |
@@ -167,7 +171,7 @@ switches flying on and off, and the view direction steers the height.
 | `fly=40`             | Start flying, this many metres above the ground                |
 | `quality=low/high`   | Force the Quest profile (2k shadows, fewer tufts) or full quality |
 | `fps`                | Frame rate, draw calls and triangles in the corner             |
-| `lines=1984`         | Start with the tram lines of 1984 instead of today's           |
+| `lines=1984`         | Start with the trams and cars of 1984 instead of today's       |
 | `walk=2.25`          | Walking speed in m/s (default 2.25, in VR 2.4)                 |
 | `run=6.3`            | Speed when you hurry (Shift, grip), in m/s (default 6.3, in VR 4.8) |
 
@@ -188,7 +192,8 @@ example `?walk=1.6&run=3.2` for gentler speeds in the headset.
 | `textures.js`     | Canvas painters for every texture, normal maps from height fields            |
 | `props.js`        | Lamps, benches, playgrounds, carpet racks, bins, post boxes, fences …       |
 | `vegetation.js`   | Procedural trees (linden, maple, birch, poplar, shrubs) and grass tufts      |
-| `vehicles.js`     | Car models from extruded side profiles, traffic, the trams' driving and their routes |
+| `vehicles.js`     | The cars as instanced meshes, traffic, the trams' driving and their routes |
+| `cars.js`         | The six car models, near and far versions, and their paint |
 | `tatra.js`        | The Tatra T6A2 and B6A2: body shell, interior, bogies, pantographs, the two liveries |
 | `tramlines.js`    | The two tram networks: the 1984 lines and today's (from the map), routed through the scene |
 | `landmarks.js`    | Far blocks from OSM footprints, Fernsehturm, chimneys and smoke              |

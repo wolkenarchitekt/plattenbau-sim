@@ -1654,7 +1654,8 @@ class SignAtlas {
 
 export const font = (px, weight = 'bold', family = '"DejaVu Sans Condensed", "Arial Narrow", Arial, sans-serif') => `${weight} ${px}px ${family}`;
 
-function plates() {
+/** Number plates: Berlin's of the GDR (I and one more letter), or today's with the blue euro strip. */
+function plates(era) {
   const W = 512, H = 512, CW = 128, CH = 32;
   const { c, ctx } = makeCanvas(W, H);
   const rng = new Rng(211);
@@ -1666,14 +1667,16 @@ function plates() {
     ctx.strokeStyle = '#111';
     ctx.lineWidth = 2;
     ctx.strokeRect(x + 2, y + 2, CW - 4, CH - 4);
-    const txt = `I${letters[rng.int(0, letters.length - 1)]} ${rng.int(10, 99)}-${rng.int(10, 99)}`;
+    const today = era === 'today', letter = () => letters[rng.int(0, letters.length - 1)];
+    if (today) { ctx.fillStyle = '#1c3f94'; ctx.fillRect(x + 3, y + 3, 11, CH - 6); }
+    const txt = today ? `B·${letter()}${letter()} ${rng.int(100, 9999)}` : `I${letters[rng.int(0, letters.length - 1)]} ${rng.int(10, 99)}-${rng.int(10, 99)}`;
     ctx.fillStyle = '#111';
     ctx.font = font(22);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.save();
-    ctx.translate(x + CW / 2, y + CH / 2 + 1);
-    ctx.scale(0.92, 1);
+    ctx.translate(x + CW / 2 + (today ? 6 : 0), y + CH / 2 + 1);
+    ctx.scale(today ? 0.8 : 0.92, 1);
     ctx.fillText(txt, 0, 0);
     ctx.restore();
   }
@@ -1704,7 +1707,7 @@ export async function createTextures(onStep = () => {}, { aniso = 8 } = {}) {
       T.smoke = smoke();
       T.streak = streak();
       T.wood = wood();
-      T.plates = plates();
+      T.plates = { 1984: plates('1984'), today: plates('today') };
       T.signs = new SignAtlas();
     }],
   ];

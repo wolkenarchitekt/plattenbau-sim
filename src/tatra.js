@@ -41,7 +41,7 @@ const LIVERIES = {
 // ------------------------------------------------------------------------------- shape helpers
 
 /** Outline through the points with rounded corners. */
-function rounded(pts, r, Kind = THREE.Shape) {
+export function rounded(pts, r, Kind = THREE.Shape) {
   const s = new Kind(), n = pts.length;
   pts.forEach((p, i) => {
     const a = pts[(i + n - 1) % n], b = pts[(i + 1) % n];
@@ -60,7 +60,7 @@ const poly = (pts) => { const s = new THREE.Shape(); pts.forEach((p, i) => (i ? 
 const rect = (u0, v0, u1, v1) => [[u0, v0], [u1, v0], [u1, v1], [u0, v1]];
 
 /** A convex outline (counter-clockwise) moved inwards by d. */
-function inset(pts, d) {
+export function inset(pts, d) {
   const n = pts.length;
   const lines = pts.map((p, i) => {
     const q = pts[(i + 1) % n], l = Math.hypot(q[0] - p[0], q[1] - p[1]);

@@ -17,6 +17,9 @@ function noiseBuffer(ctx, seconds, brown = false) {
 
 const _p = new THREE.Vector3(), _f = new THREE.Vector3(), _u = new THREE.Vector3();
 
+/** Engine sound of a car type: lowpass in Hz, depth of the beat, loudness. */
+const VOICES = { trabant: [1400, 0.5, 1], wartburg: [1000, 0.5, 1], lada: [700, 0.5, 1], modern: [360, 0.2, 0.7] };
+
 export class Ambience {
   constructor() {
     this.ctx = null;
@@ -97,7 +100,6 @@ export class Ambience {
     p.positionZ.setTargetAtTime(v.z, t, 0.05);
   }
 
-  /** Two-stroke engine voices for the moving cars (created lazily). */
   /**
    * Engine sounds for the moving cars: a few voices that always follow the nearest cars (there
    * are over a hundred across the map, most of them far away).
@@ -118,7 +120,6 @@ export class Ambience {
       lfo.connect(lfoGain).connect(am.gain);
       const f = ctx.createBiquadFilter();
       f.type = 'lowpass';
-      f.frequency.value = car.type === 'trabant' ? 1400 : 700;
       f.Q.value = 3;
       const g = ctx.createGain();
       g.gain.value = 0.0;
@@ -126,7 +127,7 @@ export class Ambience {
       osc.connect(am).connect(f).connect(g).connect(pan);
       osc.start();
       lfo.start();
-      this.engines.push({ car, osc, lfo, g, pan, f });
+      this.engines.push({ car, osc, lfo, lfoGain, g, pan, f });
     }
   }
 
@@ -263,7 +264,11 @@ export class Ambience {
       const rpm = 40 + v * 4.5;
       e.osc.frequency.setTargetAtTime(rpm, t, 0.1);
       e.lfo.frequency.setTargetAtTime(rpm * 0.5, t, 0.1);
-      e.g.gain.setTargetAtTime(0.05 + Math.min(1, v / 10) * 0.12, t, 0.2);
+      // the Trabant and the Wartburg are two-strokes; today's cars purr
+      const [tone, beat, loud] = VOICES[e.car.type] ?? VOICES.modern;
+      e.f.frequency.setTargetAtTime(tone, t, 0.2);
+      e.lfoGain.gain.setTargetAtTime(beat, t, 0.2);
+      e.g.gain.setTargetAtTime((0.05 + Math.min(1, v / 10) * 0.12) * loud, t, 0.2);
       this.setPos(e.pan, _p.set(e.car.x, 0.5, e.car.z));
     }
     if (this.tramVoice) {

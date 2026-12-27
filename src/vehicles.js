@@ -1,246 +1,137 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { Rng, clamp } from './util.js';
+import { Rng } from './util.js';
 import { Path } from './geo.js';
+import { CARS, carMaterial, carModel } from './cars.js';
 import { BOGIE_X, CAR_LEN } from './tatra.js';
-
-// --------------------------------------------------------------------------- car models
-
-function colorize(g, c) {
-  if (g.index) g = g.toNonIndexed();
-  const n = g.attributes.position.count;
-  const a = new Float32Array(n * 3);
-  for (let i = 0; i < n; i++) { a[i * 3] = c[0]; a[i * 3 + 1] = c[1]; a[i * 3 + 2] = c[2]; }
-  g.setAttribute('color', new THREE.BufferAttribute(a, 3));
-  if (g.attributes.uv) g.deleteAttribute('uv');
-  return g;
-}
-
-function box(sx, sy, sz, x, y, z, c, rx = 0, ry = 0, rz = 0) {
-  const g = new THREE.BoxGeometry(sx, sy, sz);
-  g.rotateX(rx); g.rotateY(ry); g.rotateZ(rz);
-  g.translate(x, y, z);
-  return colorize(g, c);
-}
-
-function cyl(r, h, x, y, z, c, axis = 'z', seg = 12) {
-  const g = new THREE.CylinderGeometry(r, r, h, seg);
-  if (axis === 'z') g.rotateX(Math.PI / 2);
-  if (axis === 'x') g.rotateZ(Math.PI / 2);
-  g.translate(x, y, z);
-  return colorize(g, c);
-}
-
-/** Box spanning two points in the x/y side plane (for slanted pillars). */
-function strut(x0, y0, x1, y1, w, z, depth, c) {
-  const len = Math.hypot(x1 - x0, y1 - y0);
-  const g = new THREE.BoxGeometry(len, w, depth);
-  g.rotateZ(Math.atan2(y1 - y0, x1 - x0));
-  g.translate((x0 + x1) / 2, (y0 + y1) / 2, z);
-  return colorize(g, c);
-}
-
-function extrude(shape, depth, bevel = 0.05) {
-  const g = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: bevel > 0, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 1, curveSegments: 5 });
-  g.translate(0, 0, -depth / 2);
-  return g;
-}
-
-function bodyShape(outline, wheels, archR, bottom) {
-  const s = new THREE.Shape();
-  const [x0, y0] = outline[0];
-  s.moveTo(x0, y0);
-  // bottom edge, rear to front, with wheel arches
-  for (const wx of wheels) {
-    s.lineTo(wx - archR, bottom);
-    s.absarc(wx, bottom + 0.02, archR, Math.PI, 0, true);
-  }
-  for (let i = 1; i < outline.length; i++) s.lineTo(outline[i][0], outline[i][1]);
-  s.closePath();
-  return s;
-}
-
-const CAR_SPECS = {
-  trabant: {
-    L: 3.56, W: 1.5, wheels: [0.62, 2.64], tire: 0.28, arch: 0.35, bottom: 0.22,
-    outline: [[0.02, 0.34], [3.36, 0.22], [3.55, 0.36], [3.56, 0.62], [3.46, 0.76], [3.15, 0.8], [2.32, 0.88], [0.72, 0.9], [0.2, 0.86], [0.03, 0.8], [0.0, 0.66]],
-    cabin: [[0.66, 0.88], [1.04, 1.38], [2.0, 1.42], [2.42, 0.87]],
-    cabinW: 1.28, bPillar: 1.6, cPillarW: 0.16,
-    head: 'round', headY: 0.62, tailY: 0.7, plateF: 0.42, plateR: 0.58, bumper: [0.62, 0.62, 0.6],
-    colors: ['#d8d3bf', '#8ea5b6', '#a4b096', '#c6b088', '#7d8996', '#e2dac2', '#9cb2c1', '#b9573c', '#5f7b62'],
-  },
-  wartburg: {
-    L: 4.22, W: 1.64, wheels: [0.8, 3.25], tire: 0.3, arch: 0.37, bottom: 0.24,
-    outline: [[0.0, 0.42], [4.06, 0.24], [4.2, 0.36], [4.22, 0.7], [4.18, 0.8], [3.0, 0.86], [2.86, 0.88], [0.95, 0.9], [0.06, 0.87], [0.0, 0.62]],
-    cabin: [[0.95, 0.89], [1.38, 1.38], [2.45, 1.4], [2.9, 0.87]],
-    cabinW: 1.42, bPillar: 1.95, cPillarW: 0.12,
-    head: 'rect', headY: 0.64, tailY: 0.68, plateF: 0.44, plateR: 0.56, bumper: [0.85, 0.86, 0.86],
-    colors: ['#c2b8a3', '#7a302a', '#e0dbce', '#5c6d79', '#98a488', '#cfa259', '#3c4e47'],
-  },
-  lada: {
-    L: 4.13, W: 1.62, wheels: [0.75, 3.17], tire: 0.29, arch: 0.36, bottom: 0.25,
-    outline: [[0.0, 0.42], [4.05, 0.25], [4.13, 0.4], [4.13, 0.76], [4.1, 0.81], [3.05, 0.86], [2.95, 0.88], [0.85, 0.9], [0.05, 0.87], [0.0, 0.7]],
-    cabin: [[0.85, 0.89], [1.25, 1.4], [2.5, 1.42], [2.95, 0.87]],
-    cabinW: 1.4, bPillar: 1.9, cPillarW: 0.14,
-    head: 'rect', headY: 0.66, tailY: 0.7, plateF: 0.42, plateR: 0.58, bumper: [0.78, 0.78, 0.78],
-    colors: ['#e6e2d8', '#c25b2e', '#6a4a34', '#384a5e', '#a6b2b6', '#8a2c25', '#d3c08a'],
-  },
-};
-
-function buildCar(spec) {
-  const { L, W, wheels, tire } = spec;
-  const paint = [], glass = [], trim = [];
-  const white = [1, 1, 1];
-  const body = extrude(bodyShape(spec.outline, wheels, spec.arch, spec.bottom), W - 0.1, 0.05);
-  paint.push(colorize(body, white));
-  const cab = new THREE.Shape();
-  cab.moveTo(...spec.cabin[0]);
-  for (let i = 1; i < spec.cabin.length; i++) cab.lineTo(...spec.cabin[i]);
-  cab.closePath();
-  const cabG = extrude(cab, spec.cabinW - 0.06, 0.03);
-  glass.push(colorize(cabG, white));
-  const [c0, c1, c2, c3] = spec.cabin;
-  const roof = new THREE.Shape();
-  roof.moveTo(c1[0] - 0.02, c1[1] - 0.03);
-  roof.lineTo(c2[0] + 0.02, c2[1] - 0.03);
-  roof.lineTo(c2[0], c2[1] + 0.03);
-  roof.lineTo(c1[0], c1[1] + 0.03);
-  roof.closePath();
-  paint.push(colorize(extrude(roof, spec.cabinW + 0.02, 0.03), white));
-  const hz = spec.cabinW / 2 + 0.005;
-  for (const z of [hz, -hz]) {
-    paint.push(strut(c0[0] + 0.02, c0[1], c1[0] + 0.02, c1[1], spec.cPillarW, z, 0.04, white));
-    paint.push(strut(c3[0] - 0.03, c3[1], c2[0] - 0.02, c2[1], 0.07, z, 0.04, white));
-    const by = (c1[1] + c0[1]) / 2;
-    paint.push(box(0.08, c2[1] - c0[1], 0.04, spec.bPillar, by + 0.02, z, white));
-  }
-  // wheels, hubs, underbody
-  for (const wx of wheels) for (const z of [W / 2 - 0.1, -(W / 2 - 0.1)]) {
-    trim.push(cyl(tire, 0.17, wx, tire, z, [0.07, 0.07, 0.07], 'z', 9));
-    trim.push(cyl(tire * 0.58, 0.18, wx, tire, z, [0.55, 0.56, 0.55], 'z', 6));
-  }
-  trim.push(box(L - 0.5, 0.18, W - 0.16, L / 2, spec.bottom + 0.06, 0, [0.06, 0.06, 0.06]));
-  // bumpers
-  trim.push(box(0.09, 0.11, W - 0.02, L + 0.04, 0.34, 0, spec.bumper));
-  trim.push(box(0.09, 0.11, W - 0.02, -0.04, 0.36, 0, spec.bumper));
-  // lamps and grille
-  const lamp = [0.92, 0.92, 0.88];
-  if (spec.head === 'round') {
-    for (const z of [0.5, -0.5]) trim.push(cyl(0.085, 0.05, L - 0.01, spec.headY, z, lamp, 'x', 8));
-    trim.push(box(0.03, 0.1, 0.62, L + 0.005, 0.5, 0, [0.18, 0.18, 0.18]));
-  } else {
-    for (const z of [0.55, -0.55]) trim.push(box(0.04, 0.13, 0.26, L - 0.005, spec.headY, z, lamp));
-    trim.push(box(0.04, 0.14, 0.72, L - 0.005, spec.headY, 0, [0.16, 0.16, 0.16]));
-  }
-  for (const z of [W / 2 - 0.16, -(W / 2 - 0.16)]) {
-    trim.push(box(0.04, 0.12, 0.2, 0.005, spec.tailY, z, [0.55, 0.06, 0.04]));
-    trim.push(box(0.045, 0.06, 0.12, L - 0.01, spec.headY - 0.14, z * 1.05, [0.85, 0.5, 0.1]));
-  }
-  const center = (gs) => { const m = mergeGeometries(gs); m.translate(-L / 2, 0, 0); return m; };
-  return {
-    paint: center(paint), glass: center(glass), trim: center(trim),
-    plates: [new THREE.Vector3(L / 2 + 0.095, spec.plateF, 0), new THREE.Vector3(-L / 2 - 0.095, spec.plateR, 0)],
-  };
-}
 
 // --------------------------------------------------------------------------------- fleet
 
 const _pm = new THREE.Matrix4();
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _p = new THREE.Vector3(), _s = new THREE.Vector3(1, 1, 1), _y = new THREE.Vector3(0, 1, 0);
+const COATS = ['#3d4a5c', '#6b3f33', '#8fa3b8', '#4f5a3e', '#8a7a5c', '#2e2e33', '#7d2f3a'].map((c) => new THREE.Color(c));
 
-// car models are made once and shared by every fleet (the parked cars are rebuilt as you move)
-let sharedModels = null;
-function carModels() {
-  if (!sharedModels) {
-    sharedModels = {};
-    for (const [k, s] of Object.entries(CAR_SPECS)) {
-      const mdl = buildCar(s);
-      for (const g of [mdl.paint, mdl.glass, mdl.trim]) g.userData.shared = true;
-      sharedModels[k] = mdl;
+const ERAS = ['1984', 'today'];
+const TYPES = Object.keys(CARS);
+const SHARES = Object.fromEntries(ERAS.map((e) => [e, TYPES.filter((t) => CARS[t].era === e).map((t) => [CARS[t].share, t])]));
+
+// materials shared by every fleet (the parked cars are rebuilt as you move)
+let sharedMats = null;
+function carMaterials(tex) {
+  if (!sharedMats) {
+    const shared = (m) => { m.userData.shared = true; return m; };
+    sharedMats = {
+      parked: carMaterial(), moving: carMaterial(), // only moving cars have their lights on
+      glass: shared(new THREE.MeshStandardMaterial({ color: 0x141b1e, roughness: 0.04, metalness: 0.1, transparent: true, opacity: 0.5, depthWrite: false, envMapIntensity: 1.4 })),
+      plates: {},
+    };
+    for (const era of ERAS) {
+      const m = shared(new THREE.MeshStandardMaterial({ map: tex.plates[era], roughness: 0.5 }));
+      m.onBeforeCompile = (sh) => {
+        sh.vertexShader = sh.vertexShader
+          .replace('#include <common>', '#include <common>\nattribute float aPlate;')
+          .replace('#include <uv_vertex>', '#include <uv_vertex>\n vMapUv = (uv + vec2(mod(aPlate, 4.0), 15.0 - floor(aPlate / 4.0))) * vec2(0.25, 1.0 / 16.0);');
+      };
+      m.customProgramCacheKey = () => 'car-plate';
+      sharedMats.plates[era] = m;
     }
   }
-  return sharedModels;
+  return sharedMats;
 }
 
+/**
+ * Cars, parked or moving. Each place has a car of either period, and setEra() says which is
+ * shown. Drawn with a few instanced meshes: the full model for the cars within `near` metres of
+ * the viewer, a simple one beyond.
+ */
 export class Fleet {
-  constructor(tex) {
-    this.tex = tex;
-    this.cars = []; // { type, x, y, z, ry, color, moving }
-    this.models = carModels();
+  constructor(tex, { moving = false, near = 60, era = 'today' } = {}) {
+    Object.assign(this, { tex, moving, near, era });
+    this.cars = []; // { x, y, z, ry, looks } and what they look like now: { type, color, plate, L, W }
     this.rng = new Rng(77);
+    this.at = new THREE.Vector3(); // the viewer, as the cars were last sorted
   }
 
-  /** rng: for colour and number plate, so a car is the same each time it is built. */
-  add(type, x, z, ry, { color = null, moving = false, y = 0.02, rng = this.rng } = {}) {
-    const spec = CAR_SPECS[type];
-    const car = { type, x, y, z, ry, color: new THREE.Color(color ?? rng.pick(spec.colors)), moving, plate: rng.int(0, 63), L: spec.L, W: spec.W };
+  /** rng: for model, colour and number plate, so a car is the same each time it is built. */
+  add(x, z, ry, { y = 0.02, rng = this.rng } = {}) {
+    const looks = {};
+    for (const era of ERAS) {
+      const type = rng.weighted(SHARES[era]), spec = CARS[type];
+      looks[era] = { type, L: spec.L, W: spec.W, color: new THREE.Color(rng.pick(spec.colors)), plate: rng.int(0, 63), coat: rng.pick(COATS) };
+    }
+    const car = { x, y, z, ry, looks, ...looks[this.era] };
     this.cars.push(car);
     return car;
   }
 
-  randomType(rng = this.rng) { return rng.weighted([[0.6, 'trabant'], [0.22, 'wartburg'], [0.18, 'lada']]); }
-
   build(scene) {
-    const paintMat = new THREE.MeshStandardMaterial({ roughness: 0.42, metalness: 0.05 });
-    const glassMat = new THREE.MeshStandardMaterial({ color: 0x182024, roughness: 0.04, metalness: 0.2 });
-    const trimMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.25 });
-    const plateMat = new THREE.MeshStandardMaterial({ map: this.tex.plates, roughness: 0.5 });
-    plateMat.onBeforeCompile = (sh) => {
-      sh.vertexShader = sh.vertexShader
-        .replace('#include <common>', '#include <common>\nattribute float aPlate;')
-        .replace('#include <uv_vertex>', '#include <uv_vertex>\n vMapUv = (uv + vec2(mod(aPlate, 4.0), 15.0 - floor(aPlate / 4.0))) * vec2(0.25, 1.0 / 16.0);');
+    const mats = carMaterials(this.tex), body = this.moving ? mats.moving : mats.parked;
+    const mesh = (geo, mat, n, { cast = true, color = false } = {}) => {
+      const m = new THREE.InstancedMesh(geo, mat, n);
+      if (color) m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(n * 3).fill(1), 3);
+      m.castShadow = cast; m.receiveShadow = true; m.frustumCulled = false; m.count = 0;
+      if (this.moving) { m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); m.instanceColor?.setUsage(THREE.DynamicDrawUsage); }
+      scene.add(m);
+      return m;
     };
     this.meshes = {};
-    this.byType = {};
-    for (const type of Object.keys(CAR_SPECS)) {
-      const list = this.cars.filter((c) => c.type === type);
-      this.byType[type] = list;
-      if (!list.length) continue;
-      const mdl = this.models[type];
-      const ms = [new THREE.InstancedMesh(mdl.paint, paintMat, list.length), new THREE.InstancedMesh(mdl.glass, glassMat, list.length), new THREE.InstancedMesh(mdl.trim, trimMat, list.length)];
-      list.forEach((c, i) => ms[0].setColorAt(i, c.color));
-      for (const m of ms) { m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false; scene.add(m); }
-      this.meshes[type] = ms;
+    for (const type of TYPES) {
+      const n = this.cars.filter((c) => c.looks[CARS[type].era].type === type).length;
+      if (!n) continue;
+      const { near, far } = carModel(type);
+      this.meshes[type] = { near: mesh(near.body, body, n, { color: true }), far: mesh(far.body, body, n, { color: true }), glass: mesh(near.glass, mats.glass, n, { cast: false }) };
+      if (this.moving) this.meshes[type].driver = mesh(near.driver, mats.parked, n, { cast: false, color: true });
     }
-    const pg = new THREE.PlaneGeometry(0.52, 0.11);
-    pg.rotateY(Math.PI / 2);
-    const plateIdx = new Float32Array(this.cars.length * 2);
-    let pi = 0;
-    for (const type of Object.keys(CAR_SPECS)) {
-      for (const c of this.byType[type]) {
-        c._pi = pi;
-        plateIdx[pi] = plateIdx[pi + 1] = c.plate;
-        pi += 2;
-      }
-    }
-    pg.setAttribute('aPlate', new THREE.InstancedBufferAttribute(plateIdx, 1));
-    this.plates = new THREE.InstancedMesh(pg, plateMat, this.cars.length * 2);
-    this.plates.frustumCulled = false;
-    scene.add(this.plates);
-    this.update(true);
+    const pg = new THREE.PlaneGeometry(0.52, 0.11).rotateY(Math.PI / 2);
+    pg.setAttribute('aPlate', new THREE.InstancedBufferAttribute(new Float32Array(this.cars.length * 2), 1));
+    this.plates = mesh(pg, mats.plates[this.era], this.cars.length * 2, { cast: false });
+    this.sort();
   }
 
-  update(all = false) {
-    for (const type of Object.keys(CAR_SPECS)) {
-      const list = this.byType[type];
-      if (!list?.length) continue;
-      const ms = this.meshes[type];
-      const mdl = this.models[type];
-      list.forEach((c, i) => {
-        if (all || c.moving) {
-          _q.setFromAxisAngle(_y, c.ry);
-          _m.compose(_p.set(c.x, c.y, c.z), _q, _s);
-          for (const m of ms) m.setMatrixAt(i, _m);
-          mdl.plates.forEach((lp, k) => {
-            _pm.makeRotationY(k === 0 ? 0 : Math.PI).setPosition(lp);
-            this.plates.setMatrixAt(c._pi + k, _pm.premultiply(_m));
-          });
-        }
-      });
-      for (const m of ms) m.instanceMatrix.needsUpdate = true;
-    }
-    this.plates.instanceMatrix.needsUpdate = true;
+  /** Show the cars of 1984 or of today. */
+  setEra(era) {
+    if (era === this.era) return;
+    this.era = era;
+    for (const c of this.cars) Object.assign(c, c.looks[era]);
+    if (!this.meshes) return;
+    this.plates.material = carMaterials(this.tex).plates[era];
+    this.sort();
   }
+
+  /** Parked cars only change when the viewer has moved. */
+  update(viewer) {
+    if (!this.meshes || (!this.moving && this.at.distanceToSquared(viewer) < 9)) return;
+    this.at.copy(viewer);
+    this.sort();
+  }
+
+  sort() {
+    const all = Object.values(this.meshes).flatMap((o) => Object.values(o)).concat(this.plates);
+    for (const m of all) m.count = 0;
+    const put = (m, color) => { const i = m.count++; m.setMatrixAt(i, _m); if (color) m.setColorAt(i, color); };
+    const aPlate = this.plates.geometry.attributes.aPlate;
+    for (const c of this.cars) {
+      const o = this.meshes[c.type], d = Math.hypot(c.x - this.at.x, c.y - this.at.y, c.z - this.at.z);
+      _m.compose(_p.set(c.x, c.y, c.z), _q.setFromAxisAngle(_y, c.ry), _s);
+      if (d < this.near) {
+        put(o.near, c.color); put(o.glass);
+        if (o.driver) put(o.driver, c.coat);
+      } else put(o.far, c.color);
+      if (d > this.near * 2.5) continue; // too small to see
+      carModel(c.type).plates.forEach((lp, k) => {
+        aPlate.setX(this.plates.count, c.plate);
+        this.plates.setMatrixAt(this.plates.count++, _pm.makeRotationY(k * Math.PI).setPosition(lp).premultiply(_m));
+      });
+    }
+    for (const m of all) {
+      m.visible = m.count > 0;
+      m.instanceMatrix.needsUpdate = true;
+      if (m.instanceColor) m.instanceColor.needsUpdate = true;
+    }
+    aPlate.needsUpdate = true;
+  }
+
+  /** Head and tail lights of the moving cars, 0 by day to 1 at night. */
+  setLamps(lamps) { if (this.moving) carMaterials(this.tex).moving.emissiveIntensity = lamps * 2.2; }
 }
 
 // -------------------------------------------------------------------------------- traffic
@@ -258,7 +149,7 @@ export class Traffic {
     this.cars = [];
     for (const route of routes) {
       for (let i = 0; i < route.count; i++) {
-        const car = fleet.add(fleet.randomType(), 0, 0, 0, { moving: true });
+        const car = fleet.add(0, 0, 0);
         car.route = route;
         car.s = (route.path.length * (i + rng.next() * 0.6)) / route.count;
         car.vmax = route.vmax * (0.85 + rng.next() * 0.25);

@@ -325,8 +325,9 @@ export function buildWorld({ scene, T, M, env, quality, renderer = null, onProgr
 
   // ------------------------------------------------------------------------ moving traffic
   onProgress('Verkehr');
+  const CAR_NEAR = quality.low ? 35 : 60; // metres up to which cars are drawn in full detail
   const traffic = (() => {
-    const fleet = new Fleet(T);
+    const fleet = new Fleet(T, { moving: true, near: CAR_NEAR });
     const main = drivable.filter((r) => ['primary', 'secondary', 'tertiary'].includes(r.t));
     const directed = [];
     for (const r of main) {
@@ -1076,7 +1077,8 @@ export function buildWorld({ scene, T, M, env, quality, renderer = null, onProgr
     yield 'footprints';
 
     // ---------------------------------------------------------------------- parked cars
-    const parked = new Fleet(T);
+    const parked = new Fleet(T, { near: CAR_NEAR, era: tramEra });
+    parked.at.set(cx, 0, cz);
     for (const a of myAreas) {
       if (a.k !== 'parking' || !within(...a.c, R_PROPS)) continue;
       const rng = rngAt('lot', ...a.c);
@@ -1092,9 +1094,9 @@ export function buildWorld({ scene, T, M, env, quality, renderer = null, onProgr
           // nose towards the edge of the lot (or reversed in)
           const nx = -r.dirZ * side, nz = r.dirX * side;
           const flip = rng.chance(0.2) ? -1 : 1;
-          const car = parked.add(parked.randomType(rng), x, z, Math.atan2(-nz * flip, nx * flip), { y: 0.03, rng });
+          const car = parked.add(x, z, Math.atan2(-nz * flip, nx * flip), { y: 0.03, rng });
           const ccx = Math.cos(car.ry), ccz = -Math.sin(car.ry);
-          colliders.push({ x: x + ccx * car.L * 0.25, z: z + ccz * car.L * 0.25, r: 0.85 }, { x: x - ccx * car.L * 0.25, z: z - ccz * car.L * 0.25, r: 0.85 });
+          colliders.push({ x: x + ccx * 1.0, z: z + ccz * 1.0, r: 0.85 }, { x: x - ccx * 1.0, z: z - ccz * 1.0, r: 0.85 });
         }
       }
     }
@@ -1156,7 +1158,7 @@ export function buildWorld({ scene, T, M, env, quality, renderer = null, onProgr
     const grids = { colliders: new Grid(colliders, colliderBox) };
     yield 'collision grid';
     grids.roofs = new Grid(solids, polyBox, 16);
-    return { cx, cz, group, colliders, solids, ground, groundHeight, pools, glows, windows, carpetPos, built, occ, stopPlates, grids, era: tramEra };
+    return { cx, cz, group, colliders, solids, ground, groundHeight, pools, glows, windows, carpetPos, built, occ, stopPlates, grids, parked, era: tramEra };
   }
 
   /** Run a generator to its end. */
@@ -1269,6 +1271,7 @@ export function buildWorld({ scene, T, M, env, quality, renderer = null, onProgr
         farRing.hideNear(area.cx, area.cz, R_MED + 15, R_HORIZON);
         disposeArea(old);
         if (area.era !== tramEra) for (const st of area.stopPlates) signs.stopPlate(st, callsAt(st));
+        area.parked.setEra(tramEra);
         if (api.lastLights) api.setLights(...api.lastLights);
         api.stats = { builds: (api.stats?.builds ?? 0) + 1, seconds: (performance.now() - next.started) / 1000, cpuMs: Math.round(next.cpu), at: [area.cx, area.cz] };
         next = null;
@@ -1279,12 +1282,14 @@ export function buildWorld({ scene, T, M, env, quality, renderer = null, onProgr
     next.cpu += performance.now() - t0;
   }
 
-  /** Switch the trams (and the stop timetables) to the 1984 or today's network. */
+  /** Switch the trams (with the stop timetables) and the cars to those of 1984 or today. */
   function setTramEra(era) {
     tramEra = tramNets[era] ? era : 'today';
     for (const [e, net] of Object.entries(tramNets)) if (net.fleet) net.fleet.group.visible = e === tramEra;
     for (const st of area.stopPlates) signs.stopPlate(st, callsAt(st));
     area.era = tramEra;
+    traffic.fleet.setEra(tramEra);
+    area.parked.setEra(tramEra);
     return tramEra;
   }
   setTramEra(tramEra);
@@ -1310,7 +1315,8 @@ export function buildWorld({ scene, T, M, env, quality, renderer = null, onProgr
     update(dt, t, player) {
       lights.update(dt);
       traffic.update(dt, player);
-      traffic.fleet.update();
+      traffic.fleet.update(player);
+      area.parked.update(player);
       const net = tramNets[tramEra];
       net.fleet?.update(dt, player);
       let nearest = null, nd = Infinity;
@@ -1326,6 +1332,7 @@ export function buildWorld({ scene, T, M, env, quality, renderer = null, onProgr
     setLights(lamps, night, fogColor, uScale, alt = 0) {
       api.lastLights = [lamps, night, fogColor, uScale, alt];
       for (const p of area.pools) p.material.opacity = lamps;
+      traffic.fleet.setLamps(lamps);
       area.glows.uniforms.uOpacity.value = lamps;
       area.glows.uniforms.uScale.value = uScale;
       farRing.mat.emissiveIntensity = night * 1.1;
