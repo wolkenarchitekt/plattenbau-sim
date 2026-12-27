@@ -10,20 +10,10 @@ set -euo pipefail
 run() {
   npm install
   if [[ "${argc_open:-0}" == "1" ]]; then
-    _open-browser &
+    open_when_ready "https://localhost:$argc_port/"
   fi
   npm run dev -- --host "$argc_host" --port "$argc_port" --strictPort
 }
 
-_open-browser() {
-  local host="$argc_host"
-  case "$host" in
-    127.0.0.1 | 0.0.0.0) host=localhost ;;
-  esac
-  until nc -z "$host" "$argc_port"; do
-    sleep 1
-  done
-  xdg-open "https://$host:$argc_port/"
-}
-
+source "$(dirname "${BASH_SOURCE[0]}")/lib/open-when-ready.sh"
 eval "$(argc --argc-eval "$0" "$@")"
